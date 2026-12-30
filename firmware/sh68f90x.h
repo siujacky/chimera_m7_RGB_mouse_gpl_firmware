@@ -140,8 +140,8 @@ __sbit __at(0xB2) PIN_BTN2;  /* P4.2  Middle  */
 __sbit __at(0xB3) PIN_BTN3;  /* P4.3  Back    */
 __sbit __at(0xF8) PIN_BTN4;  /* P7.0  Forward */
 __sbit __at(0xC1) PIN_BTN5;  /* P6.1  DPI     */
-__sbit __at(0xFE) PIN_BTN6;  /* P7.6  (unpopulated?) */
-__sbit __at(0xFF) PIN_BTN7;  /* P7.7  (unpopulated?) */
+__sbit __at(0xFE) PIN_BTN6;  /* P7.6  LED mode */
+__sbit __at(0xFF) PIN_BTN7;  /* P7.7  Profile  */
 /* Wheel quadrature encoder */
 __sbit __at(0x8B) PIN_WHEEL_A; /* P5.3 */
 __sbit __at(0x8C) PIN_WHEEL_B; /* P5.4 */
@@ -154,8 +154,6 @@ __sbit __at(0xF9) PIN_SNS_SDIO; /* P7.1 */
 #define LED_MASK_G 0x10u /* P6.4 */
 #define LED_MASK_B 0x20u /* P6.5 */
 #define LED_MASK_ALL 0x38u
-
-
 
 /* USB Hardware SIE SFRs */
 __sfr __at(0x91) USBCON;

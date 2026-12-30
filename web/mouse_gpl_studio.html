@@ -179,7 +179,7 @@
         <h2>Keep-awake</h2>
         <p class="sub">When idle, moves the pointer a few pixels and straight back so the screen saver or "away" status doesn't kick in.</p>
         <label class="row"><span>Enabled</span><input type="checkbox" data-flag="32" data-need="gpl"></label>
-        <label class="row"><span>After idle (seconds)</span><input type="number" id="kaInterval" min="5" max="65535" data-need="gpl"></label>
+        <label class="row"><span>After idle (seconds)</span><input type="number" id="kaInterval" min="5" max="3600" data-need="gpl"></label>
         <label class="row"><span>Distance (pixels)</span><input type="number" id="kaDist" min="1" max="50" data-need="gpl"></label>
       </div>
     </div>
@@ -727,25 +727,40 @@ async function ispRead(h, len, onPage) {
 }
 async function ispReadAndCheck(h) {
   log("Reading the whole chip (32 KiB)…");
-  await ispCmd(h, 0x55);                        // enable the read window (same as sinowisp)
+  await ispCmd(h, 0x55);                        // enable the read window (note: also writes 0x02 to 0x6FFB)
   const full = await ispRead(h, FULL_SIZE, (d, t) => prog(5 + d / t * 25));
   const app = full.slice(0, FW_SIZE);
   const blSha = await sha256hex(full.slice(FW_SIZE));
   const appSha = await sha256hex(app);
-  const isGplImg = new TextDecoder("utf-16le").decode(app).includes("GPLv3-MG") ||
-                   new TextDecoder("utf-16le").decode(app.subarray(1)).includes("GPLv3-MG");   // USB serial string
+  const isEmpty = app.subarray(1).every(b => b === 0);   // bootloader always reads byte 0 as 0x02
+  const resetVec = (app[1] << 8) | app[2];
+  const bootable = !isEmpty && app[0] === 0x02 && resetVec >= 0x0040 && resetVec < FW_SIZE;
+  const isGplImg = bootable && (new TextDecoder("utf-16le").decode(app).includes("GPLv3-MG") ||
+                                new TextDecoder("utf-16le").decode(app.subarray(1)).includes("GPLv3-MG"));
   let kind;
   if (appSha === KNOWN_STOCK_FW_SHA256) kind = "stock firmware (known version)";
   else if (isGplImg) kind = "Mouse GPL firmware";
-  else if (app.every(b => b === 0)) kind = "empty (erased)";
+  else if (isEmpty) kind = "empty (erased)";
   else kind = "UNKNOWN firmware";
-  log(`Bootloader: ${blSha === KNOWN_BOOTLOADER_SHA256 ? "known (SHXSD2962)" : "UNKNOWN " + blSha.slice(0, 16) + "…"}`);
+  const blKnown = blSha === KNOWN_BOOTLOADER_SHA256;
+  log(`Bootloader: ${blKnown ? "known (SHXSD2962)" : "UNKNOWN " + blSha.slice(0, 16) + "…"}`);
   log(`Current firmware: ${kind}`);
-  return { app, full, blKnown: blSha === KNOWN_BOOTLOADER_SHA256, kind, isGplImg };
+  return { app, full, blKnown, kind, isGplImg, isEmpty, bootable };
 }
 async function ispReboot(h) {
   await ispCmd(h, 0x55);
   try { await ispCmd(h, 0x5A); } catch (_) {}
+}
+/* 0x55 wrote 0x02 to 0x6FFB before reading; never reboot if the chip has no valid firmware */
+async function ispSafeLeave(h, chip) {
+  if (chip.bootable) {
+    await ispReboot(h);
+    return true;
+  }
+  log("Firmware area is empty or incomplete; clearing the boot flag so the mouse stays safely in the bootloader.");
+  await ispCmd(h, 0x45);
+  await sleep(2200);
+  return false;
 }
 
 async function flash() {
@@ -764,13 +779,18 @@ async function flash() {
     const h = await enterIsp();
     prog(5);
     const chip = await ispReadAndCheck(h);
-    if (!chip.blKnown || chip.kind.startsWith("UNKNOWN")) {
+    if (!chip.blKnown || (!chip.isEmpty && chip.kind.startsWith("UNKNOWN"))) {
       const ok = confirm("This mouse's bootloader or firmware is not the one Mouse GPL was built for.\n\n" +
         "Other mice share the same USB ID but have different buttons, sensor or wiring, so Mouse GPL may not work on it. " +
         "A backup will still be saved and the bootloader is never written.\n\nFlash anyway?");
-      if (!ok) { log("Cancelled. Restarting the mouse with its current firmware."); download(chip.app, "mouse_backup_28k.bin"); await ispReboot(h); return; }
+      if (!ok) {
+        log("Cancelled.");
+        if (!chip.isEmpty) download(chip.app, "mouse_backup_28k.bin");
+        if (await ispSafeLeave(h, chip)) log("Restarted the mouse with its current firmware.");
+        return;
+      }
     }
-    if (!chip.isGplImg && !chip.app.every(b => b === 0)) {
+    if (!chip.isGplImg && chip.bootable) {
       download(chip.app, "mouse_stock_backup_28k.bin");
       log("Saved the stock firmware as mouse_stock_backup_28k.bin. Keep it: flashing that file restores the stock firmware.");
     }
@@ -849,12 +869,14 @@ async function backupOnly() {
     stopLive();
     const h = await enterIsp();
     const chip = await ispReadAndCheck(h);
-    download(chip.app, "mouse_backup_28k.bin");
+    if (!chip.isEmpty) download(chip.app, "mouse_backup_28k.bin");
     download(chip.full, "mouse_full_32k.bin");
-    log("Saved mouse_backup_28k.bin (flashable) and mouse_full_32k.bin (includes the bootloader, for reference).");
-    await ispReboot(h);
+    log(chip.isEmpty
+      ? "Saved mouse_full_32k.bin (firmware area is currently empty)."
+      : "Saved mouse_backup_28k.bin (flashable) and mouse_full_32k.bin (includes the bootloader, for reference).");
+    const booted = await ispSafeLeave(h, chip);
     prog(100);
-    await reconnectAfterFlash(null);
+    if (booted) await reconnectAfterFlash(null);
   } catch (e) { log("ERROR: " + e.message); }
   finally { flashing = false; $("btnFlash").disabled = $("btnBackup").disabled = false; }
 }
@@ -918,7 +940,7 @@ for (const [name, pat] of LED_TESTS) {
   b.onclick = async () => { try { await vreq(CMD.LED_TEST, [pat]); } catch (e) { setStatus("Error: " + e.message, "bad"); } };
   $("ledTests").appendChild(b);
 }
-$("kaInterval").onchange = e => { const v = Math.max(5, Math.min(65535, +e.target.value | 0)); setCfg(O.KA_INT, [v & 0xFF, v >> 8]); };
+$("kaInterval").onchange = e => { const v = Math.max(5, Math.min(3600, +e.target.value | 0)); setCfg(O.KA_INT, [v & 0xFF, v >> 8]); };
 $("kaDist").onchange = e => setCfg(O.KA_DIST, [Math.max(1, Math.min(50, +e.target.value | 0))]);
 
 opt($("macroSlot"), [0, 1, 2, 3, 4, 5, 6, 7].map(i => ["Macro " + (i + 1), i]), 0);
@@ -958,9 +980,12 @@ $("macroRecord").onclick = () => {
 };
 
 $("lvBtns").innerHTML = ["L", "R", "M", "Back", "Fwd", "DPI", "7", "8"].map(n => `<span>${n}</span>`).join("");
-$("liveToggle").onclick = () => {
+$("liveToggle").onclick = async () => {
   if (liveTimer) return stopLive();
   liveSum = { x: 0, y: 0, w: 0 };
+  $("lvDx").textContent = "0"; $("lvDy").textContent = "0"; $("lvWheel").textContent = "0";
+  try { await vreq(CMD.LIVE); } catch (e) { setStatus("Error: " + e.message, "bad"); return; }
+  if (liveTimer) return;
   liveTimer = setInterval(liveTick, 200);
   $("liveToggle").textContent = "Stop";
 };

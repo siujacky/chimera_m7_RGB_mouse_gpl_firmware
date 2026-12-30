@@ -14,17 +14,23 @@
  */
 #include "usb.h"
 #include "sh68f90x.h"
+#include "app.h"
 
-volatile __data  uint8_t g_usb_configured;
-volatile __data  uint8_t g_usb_boot_protocol;
-volatile __data  uint8_t g_usb_isp_requested;
-volatile __xdata uint8_t g_usb_reset_seen;
+volatile __data uint8_t g_usb_configured;
+volatile __data uint8_t g_usb_boot_protocol;
+volatile __data uint8_t g_usb_isp_requested;
+volatile __data uint8_t g_usb_suspended;
+volatile __data uint8_t g_usb_reset_seen;
 
 volatile __xdata uint8_t g_vreq_pending;
 __xdata uint8_t g_vreq[REPORT_VENDOR_TOTAL_LEN];
 __xdata uint8_t g_vresp[REPORT_VENDOR_TOTAL_LEN]; /* last published vendor response */
 
 #define MOUSE_REPORT_LEN 7u
+
+/* Disable 1 kHz SOF interrupts during active use; enable SOF only while suspended to catch resume */
+#define USBIE1_ACTIVE (uint8_t)(USBIF1_USBRST | USBIF1_SUSP | USBIF1_RESM | USBIF1_SETUP | USBIF1_OVER)
+#define USBIE1_SUSP   (uint8_t)(USBIF1_USBRST | USBIF1_RESM | USBIF1_SOF | USBIF1_SETUP | USBIF1_OVER)
 
 static const __code uint8_t k_hid_desc_if0[] = {
     0x05u, 0x01u, 0x09u, 0x02u, 0xA1u, 0x01u,       /* Usage Page GD, Mouse, Collection App */
@@ -113,25 +119,28 @@ static const __code uint8_t k_str3[] = {
 #define OUT_TARGET_ISP05  2u
 #define OUT_TARGET_VEND08 3u
 
-static __xdata uint8_t  s_ep0_stage;
-static __xdata uint8_t  s_pending_addr;
-static __xdata uint8_t  s_addr_pending;
-static __xdata uint8_t  s_isp_after_ack;
-static __xdata uint8_t  s_idle_rate;
+static __data uint8_t  s_ep0_stage;
+static __data uint8_t  s_pending_addr;
+static __data uint8_t  s_idle_rate;
+static __data uint8_t  s_wlen;
 
-static const __code uint8_t * __xdata s_in_code_ptr;
-static __xdata uint8_t  s_in_from_xdata;
-static __xdata uint8_t  s_in_xdata_off;
-static __xdata uint16_t s_in_left;
-static __xdata uint8_t  s_in_exact_wlen;
-static __xdata uint8_t  s_in_done;
+static const __code uint8_t * __data s_in_code_ptr;
+static __data uint8_t  s_in_xdata_off;
+static __data uint8_t  s_in_left;
 
-static __xdata uint8_t  s_out_target;
-static __xdata uint8_t  s_out_expected;
-static __xdata uint8_t  s_out_got;
+static __data uint8_t  s_out_target;
+static __data uint8_t  s_out_expected;
+static __data uint8_t  s_out_got;
 
-static __xdata uint8_t  s_ep0_rx_buf[36];
-static __xdata uint8_t  s_ep0_tx_buf[36];
+static __bit s_addr_pending;
+static __bit s_isp_after_ack;
+static __bit s_in_from_xdata;
+static __bit s_in_exact_wlen;
+static __bit s_in_done;
+static __bit s_remote_wakeup;
+
+static __xdata uint8_t s_ep0_rx_buf[36];
+static __xdata uint8_t s_ep0_tx_buf[36];
 
 static void ep0_stall(void)
 {
@@ -166,7 +175,7 @@ static void ep0_send_next_chunk(void)
         s_ep0_stage = EP0_STATUS_OUT;
         return;
     }
-    n = (s_in_left > EP0_BUF_SIZE) ? (uint8_t)EP0_BUF_SIZE : (uint8_t)s_in_left;
+    n = (s_in_left > EP0_BUF_SIZE) ? (uint8_t)EP0_BUF_SIZE : s_in_left;
     if (s_in_from_xdata) {
         for (i = 0u; i < n; i++) {
             EP0_IN_BUF[i] = s_ep0_tx_buf[(uint8_t)(s_in_xdata_off + i)];
@@ -181,56 +190,61 @@ static void ep0_send_next_chunk(void)
     IEP0CNT = (uint8_t)((IEP0CNT & 0xF0u) | n);
     EP0CON |= EPCON_IEPRDY;
 
-    s_in_left -= n;
+    s_in_left = (uint8_t)(s_in_left - n);
     s_in_done = (n < EP0_BUF_SIZE) || (s_in_left == 0u && s_in_exact_wlen);
 }
 
-static void ep0_start_in_code(const __code uint8_t *ptr, uint16_t len, uint16_t wlen)
+static void ep0_begin_in(uint8_t len)
 {
-    if (wlen == 0u) {
+    if (s_wlen == 0u) {
         ep0_ack_status_in();
         return;
     }
-    if (len > wlen) {
-        len = wlen;
+    if (len > s_wlen) {
+        len = s_wlen;
     }
-    s_in_from_xdata = 0u;
+    s_in_left       = len;
+    s_in_exact_wlen = (len == s_wlen);
+    s_in_done       = 0;
+    s_ep0_stage     = EP0_DATA_IN;
+    ep0_send_next_chunk();
+}
+
+static void ep0_start_in_code(const __code uint8_t *ptr, uint8_t len)
+{
+    s_in_from_xdata = 0;
     s_in_code_ptr   = ptr;
-    s_in_left       = len;
-    s_in_exact_wlen = (len == wlen) ? 1u : 0u;
-    s_in_done       = 0u;
-    s_ep0_stage     = EP0_DATA_IN;
-    ep0_arm_out();
-    ep0_send_next_chunk();
+    ep0_begin_in(len);
 }
 
-static void ep0_start_in_xdata(uint16_t len, uint16_t wlen)
+static void ep0_start_in_xdata(uint8_t len)
 {
-    if (wlen == 0u) {
-        ep0_ack_status_in();
-        return;
-    }
-    if (len > wlen) {
-        len = wlen;
-    }
-    s_in_from_xdata = 1u;
+    s_in_from_xdata = 1;
     s_in_xdata_off  = 0u;
-    s_in_left       = len;
-    s_in_exact_wlen = (len == wlen) ? 1u : 0u;
-    s_in_done       = 0u;
-    s_ep0_stage     = EP0_DATA_IN;
-    ep0_arm_out();
-    ep0_send_next_chunk();
+    ep0_begin_in(len);
 }
 
-static void ep0_start_out(uint8_t target, uint16_t wlen)
+static void ep0_send_byte(uint8_t b0)
 {
-    if (wlen == 0u || wlen > sizeof(s_ep0_rx_buf)) {
+    s_ep0_tx_buf[0] = b0;
+    ep0_start_in_xdata(1u);
+}
+
+static void ep0_send_status(uint8_t b0)
+{
+    s_ep0_tx_buf[0] = b0;
+    s_ep0_tx_buf[1] = 0u;
+    ep0_start_in_xdata(2u);
+}
+
+static void ep0_start_out(uint8_t target)
+{
+    if (s_wlen == 0u || s_wlen > sizeof(s_ep0_rx_buf)) {
         ep0_stall();
         return;
     }
     s_out_target   = target;
-    s_out_expected = (uint8_t)wlen;
+    s_out_expected = s_wlen;
     s_out_got      = 0u;
     s_ep0_stage    = EP0_DATA_OUT;
     ep0_arm_out();
@@ -281,55 +295,64 @@ static void handle_setup_packet(void)
     uint8_t wValL    = EP0_OUT_BUF[2];
     uint8_t wValH    = EP0_OUT_BUF[3];
     uint8_t wIdxL    = EP0_OUT_BUF[4];
-    uint16_t wLen    = (uint16_t)EP0_OUT_BUF[6] | ((uint16_t)EP0_OUT_BUF[7] << 8);
     uint8_t req_type = (uint8_t)(bmReq & 0x60u);
     uint8_t recip    = (uint8_t)(bmReq & 0x1Fu);
     uint8_t dir_in   = (uint8_t)(bmReq & 0x80u);
     uint8_t i;
 
+    /* Every descriptor and report on this device is < 255 B; clamp wLength >= 256 to 0xFF */
+    s_wlen = EP0_OUT_BUF[7] ? 0xFFu : EP0_OUT_BUF[6];
+
     if (req_type == 0x00u) {
         switch (bReq) {
         case 0x00u: /* GET_STATUS */
             if (dir_in) {
-                s_ep0_tx_buf[0] = 0u;
-                s_ep0_tx_buf[1] = 0u;
-                if (recip == 0x02u) {
-                    if ((wIdxL == 0x81u && (EP1CON & EPCON_IEPSTL)) ||
-                        (wIdxL == 0x82u && (EP2CON & EPCON_IEPSTL))) {
-                        s_ep0_tx_buf[0] = 1u;
-                    }
+                if (recip == 0x00u) {
+                    ep0_send_status(s_remote_wakeup ? 2u : 0u);
+                    return;
                 }
-                ep0_start_in_xdata(2u, wLen);
-                return;
+                if (recip == 0x01u && wIdxL <= 1u) {
+                    ep0_send_status(0u);
+                    return;
+                }
+                if (recip == 0x02u) {
+                    ep0_send_status(((wIdxL == 0x81u && (EP1CON & EPCON_IEPSTL)) ||
+                                     (wIdxL == 0x82u && (EP2CON & EPCON_IEPSTL))) ? 1u : 0u);
+                    return;
+                }
             }
             break;
 
         case 0x01u: /* CLEAR_FEATURE */
-            if (!dir_in) {
-                if (recip == 0x02u && wValL == 0u) {
-                    if (wIdxL == 0x81u)      { EP1CON &= (uint8_t)~(EPCON_IEPSTL | EPCON_IEPDTG); }
-                    else if (wIdxL == 0x82u) { EP2CON &= (uint8_t)~(EPCON_IEPSTL | EPCON_IEPDTG); }
-                }
-                ep0_ack_status_in();
-                return;
-            }
-            break;
-
         case 0x03u: /* SET_FEATURE */
             if (!dir_in) {
-                if (recip == 0x02u && wValL == 0u) {
-                    if (wIdxL == 0x81u)      { EP1CON |= EPCON_IEPSTL; }
-                    else if (wIdxL == 0x82u) { EP2CON |= EPCON_IEPSTL; }
+                uint8_t set = (bReq == 0x03u) ? 1u : 0u;
+                if (recip == 0x00u && wValL == 1u) {        /* DEVICE_REMOTE_WAKEUP */
+                    s_remote_wakeup = set;
+                    ep0_ack_status_in();
+                    return;
                 }
-                ep0_ack_status_in();
-                return;
+                if (recip == 0x02u && wValL == 0u) {        /* ENDPOINT_HALT */
+                    if (wIdxL == 0x81u) {
+                        if (set) { EP1CON |= EPCON_IEPSTL; }
+                        else     { EP1CON &= (uint8_t)~(EPCON_IEPSTL | EPCON_IEPDTG); }
+                        ep0_ack_status_in();
+                        return;
+                    }
+                    if (wIdxL == 0x82u) {
+                        if (set) { EP2CON |= EPCON_IEPSTL; }
+                        else     { EP2CON &= (uint8_t)~(EPCON_IEPSTL | EPCON_IEPDTG); }
+                        ep0_ack_status_in();
+                        return;
+                    }
+                }
             }
             break;
 
         case 0x05u: /* SET_ADDRESS */
             if (!dir_in && recip == 0x00u) {
                 s_pending_addr = (uint8_t)(wValL & 0x7Fu);
-                s_addr_pending = 1u;
+                s_addr_pending = 1;
                 ep0_ack_status_in();
                 return;
             }
@@ -337,37 +360,38 @@ static void handle_setup_packet(void)
 
         case 0x06u: /* GET_DESCRIPTOR */
             if (dir_in) {
-                if (wValH == 0x01u) { ep0_start_in_code(k_dev_desc, sizeof(k_dev_desc), wLen); return; }
-                if (wValH == 0x02u) { ep0_start_in_code(k_cfg_desc, sizeof(k_cfg_desc), wLen); return; }
+                if (wValH == 0x01u) { ep0_start_in_code(k_dev_desc, sizeof(k_dev_desc)); return; }
+                if (wValH == 0x02u) { ep0_start_in_code(k_cfg_desc, sizeof(k_cfg_desc)); return; }
                 if (wValH == 0x03u) {
-                    if (wValL == 0u) { ep0_start_in_code(k_str0, sizeof(k_str0), wLen); return; }
-                    if (wValL == 1u) { ep0_start_in_code(k_str1, sizeof(k_str1), wLen); return; }
-                    if (wValL == 2u) { ep0_start_in_code(k_str2, sizeof(k_str2), wLen); return; }
-                    if (wValL == 3u) { ep0_start_in_code(k_str3, sizeof(k_str3), wLen); return; }
+                    if (wValL == 0u) { ep0_start_in_code(k_str0, sizeof(k_str0)); return; }
+                    if (wValL == 1u) { ep0_start_in_code(k_str1, sizeof(k_str1)); return; }
+                    if (wValL == 2u) { ep0_start_in_code(k_str2, sizeof(k_str2)); return; }
+                    if (wValL == 3u) { ep0_start_in_code(k_str3, sizeof(k_str3)); return; }
                 }
                 if (wValH == 0x21u) {
-                    if (wIdxL == 0u) { ep0_start_in_code(&k_cfg_desc[18], 9u, wLen); return; }
-                    if (wIdxL == 1u) { ep0_start_in_code(&k_cfg_desc[43], 9u, wLen); return; }
+                    if (wIdxL == 0u) { ep0_start_in_code(&k_cfg_desc[18], 9u); return; }
+                    if (wIdxL == 1u) { ep0_start_in_code(&k_cfg_desc[43], 9u); return; }
                 }
                 if (wValH == 0x22u) {
-                    if (wIdxL == 0u) { ep0_start_in_code(k_hid_desc_if0, sizeof(k_hid_desc_if0), wLen); return; }
-                    if (wIdxL == 1u) { ep0_start_in_code(k_hid_desc_if1, sizeof(k_hid_desc_if1), wLen); return; }
+                    if (wIdxL == 0u) { ep0_start_in_code(k_hid_desc_if0, sizeof(k_hid_desc_if0)); return; }
+                    if (wIdxL == 1u) { ep0_start_in_code(k_hid_desc_if1, sizeof(k_hid_desc_if1)); return; }
                 }
             }
             break;
 
         case 0x08u: /* GET_CONFIGURATION */
             if (dir_in && recip == 0x00u) {
-                s_ep0_tx_buf[0] = g_usb_configured;
-                ep0_start_in_xdata(1u, wLen);
+                ep0_send_byte(g_usb_configured);
                 return;
             }
             break;
 
         case 0x09u: /* SET_CONFIGURATION */
-            if (!dir_in && recip == 0x00u) {
-                g_usb_configured = (wValL == 1u) ? 1u : 0u;
+            if (!dir_in && recip == 0x00u && wValL <= 1u) {
+                g_usb_configured = wValL;
+                g_usb_suspended  = 0u;
                 g_usb_reset_seen = 1u;
+                USBIE1 = USBIE1_ACTIVE;
                 EP1CON = 0u;
                 EP2CON = 0u;
                 ep0_ack_status_in();
@@ -377,8 +401,7 @@ static void handle_setup_packet(void)
 
         case 0x0Au: /* GET_INTERFACE */
             if (dir_in && recip == 0x01u && wIdxL <= 1u) {
-                s_ep0_tx_buf[0] = 0u;
-                ep0_start_in_xdata(1u, wLen);
+                ep0_send_byte(0u);
                 return;
             }
             break;
@@ -395,23 +418,39 @@ static void handle_setup_packet(void)
         case 0x01u: /* GET_REPORT */
             if (dir_in) {
                 if (wIdxL == 0u && wValH == 0x01u) {
-                    for (i = 0u; i < MOUSE_REPORT_LEN; i++) {
+                    s_ep0_tx_buf[0] = g_mouse_btns;
+                    for (i = 1u; i < MOUSE_REPORT_LEN; i++) {
                         s_ep0_tx_buf[i] = 0u;
                     }
-                    ep0_start_in_xdata(MOUSE_REPORT_LEN, wLen);
+                    ep0_start_in_xdata(g_usb_boot_protocol ? 3u : MOUSE_REPORT_LEN);
                     return;
+                }
+                if (wIdxL == 1u && wValH == 0x01u) {
+                    if (wValL == REPORT_ID_KEYBOARD) {
+                        s_ep0_tx_buf[0] = REPORT_ID_KEYBOARD;
+                        for (i = 1u; i < 9u; i++) { s_ep0_tx_buf[i] = g_kbd_rep[i]; }
+                        ep0_start_in_xdata(9u);
+                        return;
+                    }
+                    if (wValL == REPORT_ID_CONSUMER) {
+                        s_ep0_tx_buf[0] = REPORT_ID_CONSUMER;
+                        s_ep0_tx_buf[1] = g_cons_rep[1];
+                        s_ep0_tx_buf[2] = g_cons_rep[2];
+                        ep0_start_in_xdata(3u);
+                        return;
+                    }
                 }
                 if (wIdxL == 1u && wValH == 0x03u && wValL == REPORT_ID_ISP) {
                     s_ep0_tx_buf[0] = REPORT_ID_ISP;
                     for (i = 1u; i < REPORT_ISP_TOTAL_LEN; i++) {
                         s_ep0_tx_buf[i] = 0u;
                     }
-                    ep0_start_in_xdata(REPORT_ISP_TOTAL_LEN, wLen);
+                    ep0_start_in_xdata(REPORT_ISP_TOTAL_LEN);
                     return;
                 }
                 if (wIdxL == 1u && wValH == 0x03u && wValL == REPORT_ID_VENDOR) {
                     build_vendor_tx();
-                    ep0_start_in_xdata(REPORT_VENDOR_TOTAL_LEN, wLen);
+                    ep0_start_in_xdata(REPORT_VENDOR_TOTAL_LEN);
                     return;
                 }
             }
@@ -420,30 +459,29 @@ static void handle_setup_packet(void)
         case 0x09u: /* SET_REPORT */
             if (!dir_in) {
                 if (wIdxL == 1u && wValH == 0x02u && wValL == REPORT_ID_KEYBOARD) {
-                    ep0_start_out(OUT_TARGET_LED, wLen); /* keyboard LED output: accepted, ignored */
+                    ep0_start_out(OUT_TARGET_LED); /* keyboard LED output: accepted, ignored */
                     return;
                 }
                 if (wIdxL == 1u && wValH == 0x03u && wValL == REPORT_ID_ISP) {
-                    ep0_start_out(OUT_TARGET_ISP05, wLen);
+                    ep0_start_out(OUT_TARGET_ISP05);
                     return;
                 }
                 if (wIdxL == 1u && wValH == 0x03u && wValL == REPORT_ID_VENDOR) {
-                    ep0_start_out(OUT_TARGET_VEND08, wLen);
+                    ep0_start_out(OUT_TARGET_VEND08);
                     return;
                 }
             }
             break;
 
         case 0x02u: /* GET_IDLE */
-            if (dir_in) {
-                s_ep0_tx_buf[0] = s_idle_rate;
-                ep0_start_in_xdata(1u, wLen);
+            if (dir_in && wIdxL <= 1u) {
+                ep0_send_byte(s_idle_rate);
                 return;
             }
             break;
 
         case 0x0Au: /* SET_IDLE */
-            if (!dir_in) {
+            if (!dir_in && wIdxL <= 1u) {
                 s_idle_rate = wValH;
                 ep0_ack_status_in();
                 return;
@@ -451,19 +489,16 @@ static void handle_setup_packet(void)
             break;
 
         case 0x03u: /* GET_PROTOCOL */
-            if (dir_in) {
-                s_ep0_tx_buf[0] = g_usb_boot_protocol ? 0u : 1u;
-                ep0_start_in_xdata(1u, wLen);
+            if (dir_in && wIdxL == 0u) {
+                ep0_send_byte(g_usb_boot_protocol ? 0u : 1u);
                 return;
             }
             break;
 
         case 0x0Bu: /* SET_PROTOCOL */
-            if (!dir_in) {
-                if (wIdxL == 0u) {
-                    g_usb_boot_protocol = (wValL == 0u) ? 1u : 0u;
-                    g_usb_reset_seen    = 1u;
-                }
+            if (!dir_in && wIdxL == 0u) {
+                g_usb_boot_protocol = (wValL == 0u) ? 1u : 0u;
+                g_usb_reset_seen    = 1u;
                 ep0_ack_status_in();
                 return;
             }
@@ -478,19 +513,20 @@ static void reset_usb_hw_and_state(void)
 {
     g_usb_configured    = 0u;
     g_usb_boot_protocol = 0u;
+    g_usb_suspended     = 0u;
     g_usb_reset_seen    = 1u;
     s_ep0_stage         = EP0_IDLE;
     s_pending_addr      = 0u;
-    s_addr_pending      = 0u;
-    s_isp_after_ack     = 0u;
+    s_addr_pending      = 0;
+    s_isp_after_ack     = 0;
+    s_remote_wakeup     = 0;
     s_idle_rate         = 0u;
     s_out_target        = OUT_TARGET_NONE;
 
     USBADDR = 0u;
     USBIF1  = 0u;
     USBIF2  = 0u;
-    USBIE1  = (uint8_t)(USBIF1_USBRST | USBIF1_SUSP | USBIF1_RESM |
-                        USBIF1_SOF | USBIF1_SETUP | USBIF1_OVER);
+    USBIE1  = USBIE1_ACTIVE;
     USBIE2  = (uint8_t)(USBIF2_OEP0 | USBIF2_IEP0);
     USBCON  = (uint8_t)(USBCON_ENUSB | USBCON_SW1CON);
     EP0CON  = EPCON_OEPRDY;
@@ -512,6 +548,19 @@ void usb_init(void)
     IEN1 |= IEN1_EUSB;
 }
 
+void usb_remote_wakeup(void)
+{
+    __bit saved_ea = EA;
+    EA = 0;
+    if (g_usb_suspended && s_remote_wakeup) {
+        g_usb_suspended = 0u;
+        USBIE1 = USBIE1_ACTIVE;
+        USBCON &= (uint8_t)~USBCON_GOSUSP;
+        USBCON |= USBCON_WKUP;
+    }
+    EA = saved_ea;
+}
+
 void usb_isr(void) __interrupt(INT_VEC_USB)
 {
     uint8_t if1 = USBIF1;
@@ -531,6 +580,16 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
         USBCON &= (uint8_t)~USBCON_SWRST;
         reset_usb_hw_and_state();
         return;
+    }
+
+    if (if1 & (uint8_t)(USBIF1_RESM | USBIF1_SOF | USBIF1_SETUP)) {
+        if (g_usb_suspended) {
+            g_usb_suspended = 0u;
+            USBIE1 = USBIE1_ACTIVE;
+        }
+    } else if ((if1 & USBIF1_SUSP) && g_usb_configured) {
+        g_usb_suspended = 1u;
+        USBIE1 = USBIE1_SUSP;
     }
 
     if (if1 & (uint8_t)(USBIF1_SOF | USBIF1_RESM | USBIF1_SUSP)) {
@@ -555,18 +614,18 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
     if (if1 & USBIF1_SETUP) {
         if ((USBIF2 & USBIF2_IEP0) && s_ep0_stage == EP0_STATUS_IN) {
             if (s_addr_pending) {
-                s_addr_pending = 0u;
+                s_addr_pending = 0;
                 USBADDR = s_pending_addr;
             }
             if (s_isp_after_ack) {
-                s_isp_after_ack = 0u;
+                s_isp_after_ack = 0;
                 g_usb_isp_requested = 1u;
             }
         }
         USBIF2 &= (uint8_t)~(USBIF2_IEP0 | USBIF2_OEP0);
         s_ep0_stage     = EP0_IDLE;
-        s_addr_pending  = 0u;
-        s_isp_after_ack = 0u;
+        s_addr_pending  = 0;
+        s_isp_after_ack = 0;
         handle_setup_packet();
     }
 
@@ -588,7 +647,7 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
                 if (s_out_target == OUT_TARGET_ISP05 && s_out_got >= 2u) {
                     if (s_ep0_rx_buf[0] == REPORT_ID_ISP &&
                         s_ep0_rx_buf[1] == ISP_CMD_ENTER_BOOTLOADER) {
-                        s_isp_after_ack = 1u;
+                        s_isp_after_ack = 1;
                     }
                 } else if (s_out_target == OUT_TARGET_VEND08 && s_out_got >= 2u) {
                     handle_vendor_rx();
@@ -613,11 +672,11 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
         } else if (s_ep0_stage == EP0_STATUS_IN) {
             s_ep0_stage = EP0_IDLE;
             if (s_addr_pending) {
-                s_addr_pending = 0u;
+                s_addr_pending = 0;
                 USBADDR = s_pending_addr;
             }
             if (s_isp_after_ack) {
-                s_isp_after_ack = 0u;
+                s_isp_after_ack = 0;
                 g_usb_isp_requested = 1u;
             }
         }
@@ -634,7 +693,7 @@ uint8_t usb_try_send_mouse(const __xdata uint8_t *rep7)
     if (!g_usb_configured) {
         return 1u;
     }
-    if (EP1CON & EPCON_IEPRDY) {
+    if (g_usb_suspended || (EP1CON & EPCON_IEPRDY)) {
         return 0u;
     }
     if (g_usb_boot_protocol) {
@@ -665,7 +724,7 @@ uint8_t usb_try_send_ep2(const __xdata uint8_t *buf, uint8_t len)
     if (!g_usb_configured || len > 16u) {
         return 1u;
     }
-    if (EP2CON & EPCON_IEPRDY) {
+    if (g_usb_suspended || (EP2CON & EPCON_IEPRDY)) {
         return 0u;
     }
     for (i = 0u; i < len; i++) {

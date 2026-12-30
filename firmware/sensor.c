@@ -17,10 +17,10 @@
 #include "sensor.h"
 #include "sh68f90x.h"
 
-__xdata uint8_t g_sns_product_id;
-__xdata uint8_t g_sns_ok;
-__xdata uint8_t g_sns_motion;
-__xdata uint8_t g_sns_srad; /* set from config before sensor_init();  t_SRAD in sns_delay units (~1.4 us each on this chip) */
+__data uint8_t g_sns_product_id;
+__data uint8_t g_sns_ok;
+__data uint8_t g_sns_motion;
+__data uint8_t g_sns_srad; /* set from config before sensor_init(); t_SRAD in sns_delay units */
 
 #define P7_SCLK 0x08u
 #define P7_SDIO 0x02u

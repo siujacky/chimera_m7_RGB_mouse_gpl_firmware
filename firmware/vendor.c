@@ -14,23 +14,22 @@
 #include "app.h"
 #include "led.h"
 
-#define CHUNK_MAX 24u
+#define CHUNK_MAX      24u
 #define SENSOR_HOLD_MS 250u
 
 static __xdata uint8_t s_resp[REPORT_VENDOR_TOTAL_LEN];
 
-static uint8_t clamp_chunk(uint8_t off, uint8_t n, uint8_t size)
+static uint8_t clamp_chunk(uint8_t off, uint8_t n)
 {
-    if (off >= size) {
+    uint8_t rem;
+    if (off >= CFG_SIZE) {
         return 0u;
     }
     if (n > CHUNK_MAX) {
         n = CHUNK_MAX;
     }
-    if ((uint16_t)off + n > size) {
-        n = (uint8_t)(size - off);
-    }
-    return n;
+    rem = (uint8_t)(CFG_SIZE - off);
+    return (n > rem) ? rem : n;
 }
 
 void vendor_process(void)
@@ -66,7 +65,7 @@ void vendor_process(void)
         break;
 
     case VCMD_GET_CONFIG:
-        n = clamp_chunk(a1, CHUNK_MAX, CFG_SIZE);
+        n = clamp_chunk(a1, CHUNK_MAX);
         r[0] = a1;
         r[1] = n;
         for (i = 0u; i < n; i++) {
@@ -75,7 +74,7 @@ void vendor_process(void)
         break;
 
     case VCMD_SET_CONFIG:
-        n = clamp_chunk(a1, a2, CFG_SIZE);
+        n = clamp_chunk(a1, a2);
         if (n == 0u || n != a2) {
             s_resp[2] = VSTATUS_ERROR;
             break;
@@ -98,7 +97,9 @@ void vendor_process(void)
     case VCMD_DEFAULTS:
         macro_stop();
         config_defaults();
-        macros_clear();
+        if (a2) {
+            macros_clear();
+        }
         config_sanitize();
         app_apply_dpi();
         g_cfg_dirty = 1u;
@@ -120,7 +121,7 @@ void vendor_process(void)
             s_resp[2] = VSTATUS_ERROR;
             break;
         }
-        n = clamp_chunk(a2, CHUNK_MAX, MACRO_SLOT_SIZE);
+        n = clamp_chunk(a2, CHUNK_MAX);
         r[0] = a1;
         r[1] = a2;
         r[2] = n;
@@ -130,7 +131,7 @@ void vendor_process(void)
         break;
 
     case VCMD_MACRO_WRITE:
-        n = clamp_chunk(a2, a3, MACRO_SLOT_SIZE);
+        n = clamp_chunk(a2, a3);
         if (a1 >= MACRO_SLOTS || n == 0u || n != a3) {
             s_resp[2] = VSTATUS_ERROR;
             break;
@@ -190,26 +191,32 @@ void vendor_process(void)
         }
         break;
 
-    case VCMD_LIVE:
-        r[0] = g_btn_raw;
-        r[1] = g_sns_motion;
-        r[2] = (uint8_t)((uint16_t)g_live_dx & 0xFFu);
-        r[3] = (uint8_t)((uint16_t)g_live_dx >> 8);
-        r[4] = (uint8_t)((uint16_t)g_live_dy & 0xFFu);
-        r[5] = (uint8_t)((uint16_t)g_live_dy >> 8);
-        r[6] = (uint8_t)g_live_wheel;
-        r[7] = (uint8_t)(g_idle_s & 0xFFu);
-        r[8] = (uint8_t)(g_idle_s >> 8);
-        r[9] = g_btn_stable;
+    case VCMD_LIVE: {
+        uint16_t ms;
+        __bit saved_ea = EA;
+        EA = 0;
+        ms = g_ms;
+        EA = saved_ea;
+        r[0]  = g_btn_raw;
+        r[1]  = g_sns_motion;
+        r[2]  = (uint8_t)((uint16_t)g_live_dx & 0xFFu);
+        r[3]  = (uint8_t)((uint16_t)g_live_dx >> 8);
+        r[4]  = (uint8_t)((uint16_t)g_live_dy & 0xFFu);
+        r[5]  = (uint8_t)((uint16_t)g_live_dy >> 8);
+        r[6]  = (uint8_t)g_live_wheel;
+        r[7]  = (uint8_t)(g_idle_s & 0xFFu);
+        r[8]  = (uint8_t)(g_idle_s >> 8);
+        r[9]  = g_btn_stable;
         r[10] = (uint8_t)(g_tick_load_max & 0xFFu);   /* worst tick, 0.5 us units */
         r[11] = (uint8_t)(g_tick_load_max >> 8);
-        r[12] = (uint8_t)(g_ms & 0xFFu);             /* free-running ms counter */
-        r[13] = (uint8_t)(g_ms >> 8);
+        r[12] = (uint8_t)(ms & 0xFFu);                /* free-running ms counter */
+        r[13] = (uint8_t)(ms >> 8);
         g_tick_load_max = 0u;
         g_live_dx = 0;
         g_live_dy = 0;
         g_live_wheel = 0;
         break;
+    }
 
     case VCMD_LED_OVERRIDE:
         r[0] = led_override(a1, a2, a3, a4, a5);

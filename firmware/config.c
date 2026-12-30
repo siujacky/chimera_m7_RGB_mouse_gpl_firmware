@@ -12,13 +12,10 @@
 
 __xdata uint8_t g_cfg[CFG_SIZE];
 __xdata uint8_t g_macros[MACRO_SLOTS][MACRO_SLOT_SIZE];
-__xdata uint8_t g_cfg_dirty;
-__xdata uint8_t g_save_gen;
+__data  uint8_t g_cfg_dirty;
+__data  uint8_t g_save_gen;
 
-static __xdata uint8_t s_active_slot; /* 0..7 or 0xFF */
-
-#define SSP_CMD_PROGRAM 0x6Eu
-#define SSP_CMD_ERASE   0xE6u
+static __data uint8_t s_active_slot; /* 0..7 or 0xFF */
 
 static void ssp_unlock_and_go(uint8_t cmd)
 {
@@ -112,75 +109,84 @@ void config_defaults(void)
 
 void macros_clear(void)
 {
-    uint8_t s, i;
-    for (s = 0u; s < MACRO_SLOTS; s++) {
-        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
-            g_macros[s][i] = 0u;
-        }
+    uint16_t i;
+    __xdata uint8_t *p = &g_macros[0][0];
+    for (i = 0u; i < (uint16_t)(MACRO_SLOTS * MACRO_SLOT_SIZE); i++) {
+        p[i] = 0u;
     }
 }
 
 void config_sanitize(void)
 {
-    uint8_t i;
+    uint8_t i, v;
     uint16_t ka;
     __xdata uint8_t *a;
 
     g_cfg[CFGO_MAGIC]   = CFG_MAGIC;
     g_cfg[CFGO_VERSION] = CFG_VERSION;
-    if (g_cfg[CFGO_DPI_COUNT] < 1u || g_cfg[CFGO_DPI_COUNT] > NUM_DPI) {
-        g_cfg[CFGO_DPI_COUNT] = 4u;
+
+    v = g_cfg[CFGO_DPI_COUNT];
+    if (v < 1u || v > NUM_DPI) {
+        v = 4u;
+        g_cfg[CFGO_DPI_COUNT] = v;
     }
-    if (g_cfg[CFGO_DPI_IDX] >= g_cfg[CFGO_DPI_COUNT]) {
+    if (g_cfg[CFGO_DPI_IDX] >= v) {
         g_cfg[CFGO_DPI_IDX] = 0u;
     }
     for (i = 0u; i < NUM_DPI; i++) {
-        uint8_t v = g_cfg[(uint8_t)(CFGO_DPI + i)];
+        v = g_cfg[(uint8_t)(CFGO_DPI + i)];
         if (v < CPI_REG_MIN || v > CPI_REG_MAX) {
             g_cfg[(uint8_t)(CFGO_DPI + i)] = k_default_cfg[(uint8_t)(CFGO_DPI + i)];
         }
         g_cfg[(uint8_t)(CFGO_DPI_COLOR + i)] &= 0x07u;
     }
-    if (g_cfg[CFGO_SNIPER] < CPI_REG_MIN || g_cfg[CFGO_SNIPER] > CPI_REG_MAX) {
+    v = g_cfg[CFGO_SNIPER];
+    if (v < CPI_REG_MIN || v > CPI_REG_MAX) {
         g_cfg[CFGO_SNIPER] = 0x07u;
     }
-    i = g_cfg[CFGO_POLL_DIV];
-    if (i != 1u && i != 2u && i != 4u && i != 8u) {
+    v = g_cfg[CFGO_POLL_DIV];
+    if (v != 1u && v != 2u && v != 4u && v != 8u) {
         g_cfg[CFGO_POLL_DIV] = 1u;
     }
     if (g_cfg[CFGO_DEBOUNCE] > 30u) {
         g_cfg[CFGO_DEBOUNCE] = 30u;
     }
     g_cfg[CFGO_FLAGS] &= 0x3Fu;
+
     ka = (uint16_t)g_cfg[CFGO_KA_INTERVAL] | ((uint16_t)g_cfg[CFGO_KA_INTERVAL + 1u] << 8);
     if (ka < 5u)    { ka = 5u; }
     if (ka > 3600u) { ka = 3600u; }
     g_cfg[CFGO_KA_INTERVAL]      = (uint8_t)(ka & 0xFFu);
     g_cfg[CFGO_KA_INTERVAL + 1u] = (uint8_t)(ka >> 8);
-    if (g_cfg[CFGO_KA_DIST] < 1u)  { g_cfg[CFGO_KA_DIST] = 1u; }
-    if (g_cfg[CFGO_KA_DIST] > 50u) { g_cfg[CFGO_KA_DIST] = 50u; }
-    if (g_cfg[CFGO_LED_MODE] >= LED_MODES) { g_cfg[CFGO_LED_MODE] = LED_MODE_WAVE; }
-    if (g_cfg[CFGO_LED_SPEED] < 1u || g_cfg[CFGO_LED_SPEED] > 10u) { g_cfg[CFGO_LED_SPEED] = 5u; }
 
-    for (i = 0u; i < NUM_BUTTONS; i++) {
-        a = CFG_ACTION(i);
-        if (a[0] > ACT_LED) {
+    v = g_cfg[CFGO_KA_DIST];
+    if (v < 1u)       { g_cfg[CFGO_KA_DIST] = 1u; }
+    else if (v > 50u) { g_cfg[CFGO_KA_DIST] = 50u; }
+
+    if (g_cfg[CFGO_LED_MODE] >= LED_MODES) {
+        g_cfg[CFGO_LED_MODE] = LED_MODE_WAVE;
+    }
+    v = g_cfg[CFGO_LED_SPEED];
+    if (v < 1u || v > 10u) {
+        g_cfg[CFGO_LED_SPEED] = 5u;
+    }
+
+    a = &g_cfg[CFGO_BUTTONS];
+    for (i = 0u; i < NUM_BUTTONS; i++, a += 3u) {
+        uint8_t t = a[0], p1 = a[1], p2 = a[2];
+        if (t > ACT_LED || (t == ACT_MACRO && (p1 >= MACRO_SLOTS || p2 > MACRO_MODE_TOGGLE))) {
             a[0] = ACT_NONE;
-        }
-        if (a[0] == ACT_MACRO && (a[1] >= MACRO_SLOTS || a[2] > MACRO_MODE_TOGGLE)) {
-            a[0] = ACT_NONE;
-        }
-        if (a[0] == ACT_LED && (a[1] > LED_OP_SET_MODE || a[2] >= LED_MODES)) {
+        } else if (t == ACT_LED && (p1 > LED_OP_SET_MODE || p2 >= LED_MODES)) {
             a[1] = LED_OP_MODE;
             a[2] = 0u;
-        }
-        if (a[0] == ACT_DPI && a[1] > DPI_OP_SET) {
+        } else if (t == ACT_DPI && p1 > DPI_OP_SET) {
             a[1] = DPI_OP_CYCLE;
         }
     }
-    for (i = 0u; i < MACRO_SLOTS; i++) {
-        if (g_macros[i][0] > MACRO_MAX_STEPS) {
-            g_macros[i][0] = 0u;
+    a = &g_macros[0][0];
+    for (i = 0u; i < MACRO_SLOTS; i++, a += MACRO_SLOT_SIZE) {
+        if (*a > MACRO_MAX_STEPS) {
+            *a = 0u;
         }
     }
 }
@@ -231,8 +237,10 @@ static uint8_t slot_erased(uint8_t s)
 
 void config_load(void)
 {
-    uint8_t s, i;
+    uint8_t s;
+    uint16_t j;
     const __code uint8_t *p;
+    __xdata uint8_t *m;
 
     config_defaults();
     s_active_slot = 0xFFu;
@@ -246,16 +254,15 @@ void config_load(void)
     if (s_active_slot != 0xFFu) {
         p = slot_ptr(s_active_slot);
         g_save_gen = p[2];
-        for (i = 0u; i < CFG_SIZE; i++) {
-            g_cfg[i] = p[(uint8_t)(4u + i)];
+        for (s = 0u; s < CFG_SIZE; s++) {
+            g_cfg[s] = p[(uint8_t)(4u + s)];
         }
     }
 
     p = (const __code uint8_t *)FLASH_MACRO_ADDR;
-    for (s = 0u; s < MACRO_SLOTS; s++) {
-        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
-            g_macros[s][i] = *p++;
-        }
+    m = &g_macros[0][0];
+    for (j = 0u; j < (uint16_t)(MACRO_SLOTS * MACRO_SLOT_SIZE); j++) {
+        m[j] = p[j];
     }
     config_sanitize();
     g_cfg_dirty = 0u;
@@ -264,26 +271,19 @@ void config_load(void)
 static void save_macros_if_changed(void)
 {
     const __code uint8_t *p = (const __code uint8_t *)FLASH_MACRO_ADDR;
-    uint8_t s, i, diff = 0u;
-    uint16_t a;
+    const __xdata uint8_t *m = &g_macros[0][0];
+    uint16_t j;
 
-    for (s = 0u; s < MACRO_SLOTS && !diff; s++) {
-        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
-            if (*p++ != g_macros[s][i]) {
-                diff = 1u;
-                break;
+    for (j = 0u; j < (uint16_t)(MACRO_SLOTS * MACRO_SLOT_SIZE); j++) {
+        if (p[j] != m[j]) {
+            ssp_erase_sector(FLASH_MACRO_SECTOR);
+            for (j = 0u; j < (uint16_t)(MACRO_SLOTS * MACRO_SLOT_SIZE); j++) {
+                if ((j & 0x3Fu) == 0u) {
+                    wdt_kick();
+                }
+                ssp_write_byte((uint16_t)(FLASH_MACRO_ADDR + j), m[j]);
             }
-        }
-    }
-    if (!diff) {
-        return;
-    }
-    ssp_erase_sector(FLASH_MACRO_SECTOR);
-    a = FLASH_MACRO_ADDR;
-    for (s = 0u; s < MACRO_SLOTS; s++) {
-        wdt_kick();
-        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
-            ssp_write_byte(a++, g_macros[s][i]);
+            return;
         }
     }
 }
@@ -314,6 +314,7 @@ void config_save(void)
             ssp_erase_sector(FLASH_JOURNAL_SECTOR1);
             target = 0u;
         }
+        wdt_kick();
         g_save_gen = (uint8_t)(g_save_gen + 1u);
         a = (uint16_t)(FLASH_JOURNAL_ADDR + (uint16_t)target * FLASH_JOURNAL_SLOT);
         /* payload first, header last: a power cut mid-write leaves an invalid slot */

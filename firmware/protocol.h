@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 3u
+#define FW_VER_MINOR 4u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -34,7 +34,7 @@
 #define VCMD_GET_CONFIG    0x02u /* [off]            -> off, n, cfg bytes[n<=24]                    */
 #define VCMD_SET_CONFIG    0x03u /* [off, n, data]   -> applies (clamped) to live config            */
 #define VCMD_SAVE          0x04u /* save config + macros to flash                                   */
-#define VCMD_DEFAULTS      0x05u /* [save] restore defaults (and save if save != 0)                 */
+#define VCMD_DEFAULTS      0x05u /* [save, clear_macros] restore defaults (and save if save != 0)   */
 #define VCMD_RELOAD        0x06u /* reload config + macros from flash                               */
 #define VCMD_MACRO_READ    0x07u /* [slot, off]      -> slot, off, n, bytes[n<=24]                  */
 #define VCMD_MACRO_WRITE   0x08u /* [slot, off, n, data<=24]                                        */
@@ -43,7 +43,7 @@
 #define VCMD_SENSOR_BURST  0x0Bu /* [wreg, wval, rreg, n<=24, flags] write wreg=wval (if flags&1), then
                                     read rreg n times: generic pixel/frame-grab helper              */
 #define VCMD_LIVE          0x0Cu /* -> raw_btn, motion, dx lo/hi, dy lo/hi, wheel, idle_s lo/hi,
-                                    stable_btn, worst tick load lo/hi (0.5 us units)          */
+                                    stable_btn, worst tick load lo/hi (0.5 us), ms counter lo/hi    */
 #define VCMD_PLAY_MACRO    0x0Du /* [slot]                                                          */
 #define VCMD_LED_TEST      0x0Fu /* [pattern] 0 = back to effects; 1..3 = all LEDs row 0/1/2 only;
                                     0x10+n = LED n white; 0x20 = all rows all LEDs full */

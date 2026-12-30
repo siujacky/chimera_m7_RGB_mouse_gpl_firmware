@@ -74,8 +74,11 @@ def xdumps(out, base, length):
 
 
 def check_static(build_dir, syms):
-    for bad in ("__gptrget", "__gptrput"):
-        assert bad not in syms, f"generic pointer helper {bad} linked"
+    for bad in ("__gptrget", "__gptrput", "__mulint"):
+        assert bad not in syms, f"unwanted helper {bad} linked"
+    # early boot + held-button ISP recovery must stay inside flash page 0 (< 0x0800)
+    for fn in ("_isp_jump", "_input_read_buttons_raw", "___sdcc_external_startup"):
+        assert syms[fn] < 0x0400, f"{fn} at 0x{syms[fn]:04X} escaped page 0 recovery zone"
     # the custom startup skips SDCC's XINIT copy, so initialised __xdata would silently stay 0
     mp = open(os.path.join(build_dir, "firmware.map"), encoding="utf-8", errors="replace").read()
     m = re.search(r"([0-9A-Fa-f]{8})\s+l_XINIT\b", mp)
@@ -103,8 +106,8 @@ def check_static(build_dir, syms):
                 stack.extend(graph.get(f, ()))
         return seen
 
-    # usb_init() runs in main() before EA = 1, so it cannot be pre-empted by the ISRs
-    m = reach("_main", skip={"_usb_init"})
+    # usb_init() runs in main() before EA = 1; startup runs before main() with EA = 0
+    m = reach("_main", skip={"_usb_init"}) | reach("___sdcc_external_startup")
     u, t, l = reach("_usb_isr"), reach("_timer2_isr"), reach("_led_isr")
     assert not l, f"led_isr must not call anything: {sorted(l)}"
     assert not (m & u), f"main and usb_isr share callees: {sorted(m & u)}"
@@ -131,8 +134,8 @@ def main():
     out = run(simhex, [f"break 0x{usb_init:04x}", "break 0x7b00", "run", "del 1", "del 2",
                        "step 3000", "dump sfr 0x91 0x95", "dump sfr 0xa8 0xa9"])
     assert f"stop at 0x00{usb_init:04x}" in out.lower(), "did not reach usb_init\n" + out[-800:]
-    assert re.search(r"0x91\s+c0 00 00 5f 11", out.lower()), "USB SFRs not initialised\n" + out[-800:]
-    print("[sim] 1 PASS cold boot through the factory bootloader -> main -> usb_init (USBCON=C0)")
+    assert re.search(r"0x91\s+c0 00 00 57 11", out.lower()), "USB SFRs not initialised\n" + out[-800:]
+    print("[sim] 1 PASS cold boot through the factory bootloader -> main -> usb_init (USBCON=C0, USBIE1=57)")
 
     # 2. recovery: hold Left (P0.5 low) at plug-in --------------------------------------
     rb = S["_input_read_buttons_raw"]                       # first call = boot recovery check
@@ -238,6 +241,47 @@ def main():
     assert 0x04 in k0, f"macro did not press 'A': {k0}"
     assert 0x04 not in k1, f"macro did not release 'A': {k1}"
     print(f"[sim] 6b PASS macro playback: 'A' down {k0[:2]} then released {k1[:2]}")
+
+    # 6c. VCMD_DEFAULTS preserves macros unless clear_macros=1, and VCMD_LIVE reports load + ms
+    reqs_def = [
+        reqs[4],                                        # write macro slot 0
+        [0x08, 0x03, 0x15, 0x01, 0x04],                 # SET_CONFIG poll_div = 4 (250 Hz)
+        [0x08, 0x05, 0x00, 0x00],                       # DEFAULTS (keep macros)
+        [0x08, 0x02, 0x15],                             # GET_CONFIG poll_div -> back to 1
+        [0x08, 0x07, 0x00, 0x00],                       # MACRO_READ slot 0 -> still 2 steps
+        [0x08, 0x05, 0x00, 0x01],                       # DEFAULTS with clear_macros=1
+        [0x08, 0x07, 0x00, 0x00],                       # MACRO_READ slot 0 -> cleared (0 steps)
+        [0x08, 0x0C],                                   # VCMD_LIVE
+    ]
+    out = run(simhex, pre + vend(reqs_def))
+    dd = xdumps(out, rs, 33)
+    assert len(dd) == len(reqs_def), out[-1500:]
+    assert dd[3][5] == 1, f"poll_div not reset to 1: {dd[3][:8]}"
+    assert dd[4][6] == 2, f"DEFAULTS [0,0] wiped macro slot 0: {dd[4][:10]}"
+    assert dd[6][6] == 0, f"DEFAULTS [0,1] did not clear macro slot 0: {dd[6][:10]}"
+    live_load = dd[7][13] | (dd[7][14] << 8)
+    live_ms = dd[7][15] | (dd[7][16] << 8)
+    # ucsim models a 12T 8052 (~6x slower per Timer2 tick than the 1T SH68F90x); our un-wrapped
+    # app_timestamp() delta accurately measures multi-ms 12T ticks without wrapping mod 2001
+    assert 0 < live_load < 12000 and live_ms > 0, f"bad VCMD_LIVE timing: load={live_load} ms={live_ms}"
+    print(f"[sim] 6c PASS VCMD_DEFAULTS keeps/clears macros; VCMD_LIVE 12T load={live_load} (~{live_load / 12:.0f} us on 1T), ms={live_ms}")
+
+    # 6d. macro media tap with delay=0 survives macro end and separates consecutive taps
+    cr = X("_g_cons_rep")
+    media_macro = [
+        [0x08, 0x08, 0x00, 0x00, 0x07, 2, 6, 0xE2, 0, 6, 0xE2, 0],  # 2x media:mute, 0 ms delay
+        [0x08, 0x0D, 0x00],                                          # PLAY_MACRO 0
+    ]
+    out = run(simhex, pre + vend(media_macro[:1]) +
+              [f"set memory xram 0x{rq:04x} 0x08 0x0d 0x00", f"set memory xram 0x{pend:04x} 0x01",
+               "run", "run", f"dump xram 0x{cr:04x} 0x{cr + 2:04x}",   # tick 1: first 0xE2 tap
+               "run", f"dump xram 0x{cr:04x} 0x{cr + 2:04x}",          # tick 2: 0x00 release separator
+               "run", f"dump xram 0x{cr:04x} 0x{cr + 2:04x}",          # tick 3: second 0xE2 tap
+               "run", "run", f"dump xram 0x{cr:04x} 0x{cr + 2:04x}"])  # tick 5: still held (not cut off!)
+    cd = xdumps(out, cr, 3)
+    assert len(cd) == 4, out[-1000:]
+    assert [c[1] for c in cd] == [0xE2, 0x00, 0xE2, 0xE2], f"media tap sequence wrong: {cd}"
+    print("[sim] 6d PASS consecutive 0 ms macro media taps separated and held full duration")
 
     # 7. timing ------------------------------------------------------------------------
     # ucsim's 8052 is a 12-clock core; the SH68F90x is 1T (1-4 clocks per instruction, about

@@ -23,8 +23,8 @@
 
 extern __xdata uint8_t g_cfg[CFG_SIZE];
 extern __xdata uint8_t g_macros[MACRO_SLOTS][MACRO_SLOT_SIZE];
-extern __xdata uint8_t g_cfg_dirty;
-extern __xdata uint8_t g_save_gen;
+extern __data  uint8_t g_cfg_dirty;
+extern __data  uint8_t g_save_gen;
 
 #define CFG_ACTION(i) (&g_cfg[CFGO_BUTTONS + (uint8_t)((i) * 3u)])
 

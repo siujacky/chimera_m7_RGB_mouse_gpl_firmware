@@ -115,14 +115,14 @@ Arguments start at byte 2 of the request, results at byte 3 of the answer.
 | `02` | read settings | offset | offset, n, up to 24 settings bytes |
 | `03` | write settings | offset, n ≤ 24, data | – (applied at once, values are clamped; not saved) |
 | `04` | save | – | – (settings and macros to flash) |
-| `05` | defaults | save (0 / 1) | – |
+| `05` | defaults | save (0 / 1), clear macros (0 / 1) | – |
 | `06` | reload | – | – (settings and macros from flash) |
 | `07` | read macro | slot, offset | slot, offset, n, up to 24 bytes |
 | `08` | write macro | slot, offset, n ≤ 24, data | – |
 | `09` | read sensor registers | register, n ≤ 24 | register, n, values |
 | `0A` | write sensor register | register, value | – |
 | `0B` | sensor burst | write reg, write value, read reg, n ≤ 24, flags | reads one register n times (frame-capture experiments) |
-| `0C` | live | – | raw buttons, motion, dx (2), dy (2), wheel, idle seconds (2), debounced buttons, worst tick time (2, in 0.5 µs) |
+| `0C` | live | – | raw buttons, motion, dx (2), dy (2), wheel, idle seconds (2), debounced buttons, worst tick time (2, in 0.5 µs), ms counter (2) |
 | `0D` | play macro | slot | – |
 | `0E` | sensor timing | set, t_SRAD | t_SRAD |
 | `0F` | LED test | pattern: 0 = off, 1–3 = one colour row, `10`+n = LED n+1 white, `20` = all white | pattern |
@@ -141,7 +141,7 @@ Arguments start at byte 2 of the request, results at byte 3 of the answer.
 | 21 | polling divider: 1, 2, 4, 8 = 1000, 500, 250, 125 Hz |
 | 22 | debounce, 0–30 ms |
 | 23 | flags: 1 invert X, 2 invert Y, 4 swap X/Y, 8 invert wheel, 16 lights off, 32 keep-awake |
-| 24, 25 | keep-awake idle time in seconds (low, high) |
+| `24, 25` | keep-awake idle time in seconds (low, high, clamped to 5–3600) |
 | 26 | keep-awake distance, 1–50 px |
 | 27 | lighting brightness, 0–255 |
 | 28–51 | 8 inputs × 3 bytes: action type, p1, p2 (below) |
@@ -178,4 +178,4 @@ the step.
 | 1 key down, 2 key up | HID keyboard usage (`E0`–`E7` are the modifier keys) |
 | 3 mouse button down, 4 up | button mask |
 | 5 wait | – |
-| 6 media key tap | low byte of the consumer usage |
+| 6 media key tap | low byte of the consumer usage (`0x00–0xFF`, e.g. `E9` vol up, `EA` vol down, `E2` mute, `CD` play/pause, `B5`/`B6`/`B7` next/prev/stop; for 16-bit usages > `0xFF` such as `0x192` calculator, use button action type 3) |

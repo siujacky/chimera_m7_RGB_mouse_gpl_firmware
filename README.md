@@ -34,11 +34,12 @@ After flashing, the same page configures the mouse: DPI, buttons, macros, lighti
 | Polling rate | 1000 / 500 / 250 / 125 Hz |
 | Debounce | eager: a click registers on the first 1 ms scan, then 0–30 ms lockout (default 4) |
 | Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle, lighting |
-| Lighting | 7 RGB LEDs: 10 effects (DPI colour steady / breathing, spectrum, rainbow wave, custom colour steady / breathing, reactive, comet, spectrum breathing, off), brightness, speed, custom colour; DPI changes flash the stage colour |
-| Macros | 8 slots × 21 steps (key / mouse button down-up, media tap, 0–255 ms delays); play once, repeat while held, or toggle |
-| Keep-awake | after N idle seconds, nudge the pointer N px and back (net zero) |
+| Lighting | 7 RGB LEDs: 10 effects (DPI colour steady / breathing, spectrum, rainbow wave, custom colour steady / breathing, reactive, comet, spectrum breathing, off), brightness, speed, custom colour; DPI changes flash the stage colour; blanks automatically during USB suspend |
+| Macros | 8 slots × 21 steps (key / mouse button down-up, 8-bit media tap, 0–255 ms delays); play once, repeat while held, or toggle |
+| Keep-awake | after 5–3600 idle seconds, nudge the pointer 1–50 px and back (net zero); pauses during USB suspend |
+| USB power & wake | LEDs turn off and sensor rests when the PC sleeps; button click or wheel scroll wakes the host (USB Remote Wakeup) |
 | Sensor access | read/write any register, burst reads for frame-capture experiments, adjustable t_SRAD |
-| Settings | applied live; `save` stores them in a wear-levelled flash journal |
+| Settings | applied live; `save` stores them in a wear-levelled flash journal; on-mouse button changes autosave after 3 s |
 
 Default buttons: Left, Right, Middle, Back, Forward, DPI cycle, LED button (short press: next
 effect, hold 1 s: lights on/off), profile button (brightness step). Changes made with the
@@ -48,10 +49,13 @@ Default DPI: 418 / **798** / 1596 / 2394 CPI (red / green / blue / magenta).
 ## Safety and recovery
 
 - **Hold any mouse button while plugging in** → the mouse starts in the ISP bootloader (`0603:1020`)
-  so it can always be reflashed.
+  so it can always be reflashed. This recovery check is linked in Flash Page 0 (`< 0x0400`), so it
+  works even if an earlier flash was interrupted mid-way.
 - **First boot after flashing:** if the PC has not enumerated the mouse within 10 s, it jumps back to
-  the bootloader on its own. After the first good enumeration a flag is written and this turns off.
-- The bootloader (0x7000–0x7FFF) is never written. Settings live in 0x6000–0x67FF only.
+  the bootloader on its own. After 3 s of healthy enumeration a flag is written at `0x6600` and this turns off.
+- **Empty/interrupted flash guard:** the browser flasher detects uncommitted or erased flash and clears
+  the `0x6FFB` boot marker if flashing is cancelled, keeping the mouse safely in the bootloader.
+- The bootloader (`0x7000–0x7FFF`) is never written. Settings live in `0x6000–0x65FF` only.
 - Restore the factory firmware: flash your `mouse_stock_backup_28k.bin` from the web page, or
   `make restore-stock FACTORY_FW=your_backup.bin`.
 
@@ -107,6 +111,7 @@ host/mouse_gpl_ctl.py led color ff8800
 host/mouse_gpl_ctl.py led test rows                # hardware check: red, green, blue in turn
 host/mouse_gpl_ctl.py button 7 led:toggle          # or led:mode, led:brightness, led:speed, led:set:comet
 host/mouse_gpl_ctl.py save
+host/mouse_gpl_ctl.py defaults                     # reset settings (add --macros to also clear macros, --save to persist)
 host/mouse_gpl_ctl.py sensor dump
 ```
 
@@ -146,7 +151,10 @@ tables and examples are in [docs/HID_PROTOCOL.md](docs/HID_PROTOCOL.md), and
 | `firmware/vendor.c` | vendor feature-report protocol (runs in the main loop, never in an interrupt) |
 | `firmware/protocol.h` | protocol and config layout shared with the host tool |
 | `docs/HID_PROTOCOL.md` | the HID protocol for your own programs: commands, settings layout, single-LED control |
-| `docs/HARDWARE.md` | pin map, LED matrix, PWM and USB controller notes |
+| `docs/HARDWARE.md` | pin map, LED matrix, PWM, bootloader ISP internals and USB SIE notes |
+| `docs/LESSONS_LEARNED.md` | post-mortem of 8051/SDCC, Sino Wealth SIE/bootloader and WebHID traps & optimizations |
+| `docs/AI_HANDOVER.md` | architecture, memory map, hard safety invariants and release runbook for maintainers & AI agents |
+| `AGENTS.md` | quick-start instructions and safety rules automatically loaded by coding agents |
 | `host/led_notify_example.py` | small standalone example: light one LED over HID |
 | `tools/make_image.py` | builds and checks the 28 KiB ISP image and the simulator image |
 | `tools/sim_verify.py` | pre-flash verification suite |

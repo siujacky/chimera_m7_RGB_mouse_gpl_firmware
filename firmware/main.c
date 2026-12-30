@@ -2,15 +2,15 @@
 /*
  * Mouse GPL firmware for the SINO WEALTH Wired Gaming Mouse (USB 3402:0200)
  * MCU: Sino Wealth SH68F90x family (SH68F903A-compatible SFRs), 1T 8051 @ 24 MHz
- * Sensor: PixArt PAW3212-class, 8 buttons, quadrature wheel, RGB DPI LED.
+ * Sensor: PixArt PAW3212-class, 8 buttons, quadrature wheel, 7-LED RGB matrix.
  *
  * Features: DPI stages with colours, sniper (hold) DPI, 125..1000 Hz polling,
- * eager debounce, full button remapping (mouse / keyboard / media / DPI / macro),
+ * eager debounce, full button remapping (mouse / keyboard / media / DPI / macro / LED),
  * 8 on-board macros (once / hold-repeat / toggle-repeat), keep-awake nudges,
- * sensor register access + generic burst read for frame-capture experiments.
+ * USB suspend LED blanking + remote wakeup, sensor register access + burst reads.
  *
  * Safety:
- *   - Hold any button while plugging in -> ISP bootloader (before any other init).
+ *   - Hold any button while plugging in -> ISP bootloader (runs in flash page 0 < 0x0400).
  *   - First boot after flashing: if USB is not configured within 10 s -> ISP bootloader.
  *     After the first successful enumeration a marker is written and this stops.
  *
@@ -26,58 +26,16 @@
 #include "app.h"
 #include "led.h"
 
-/* ---------------------------------------------------------------- startup ---- */
-
+/* ----------------------------------------------------- startup & recovery ---- */
 /*
- * Clear IRAM (except the two stack bytes holding our return address) and XRAM
- * 0x0000..0x07FF, then return 1 so SDCC skips its own init: its paged MOVX @Ri
- * init assumes P2 at 0xA0 is the XRAM page latch, which is a GPIO port here.
- * (Same approach as the Chimera KM7 GPL startup.)
+ * Placed at the top of main.c (linked first, in flash page 0 < 0x0400) so held-button
+ * recovery works even if a previous flash was interrupted before page 1 was written.
+ *
+ * __sdcc_external_startup clears IRAM (except the two stack bytes holding our return
+ * address) and XRAM 0x0000..0x07FF, runs clock/GPIO init and held-button recovery, then
+ * returns 1 so SDCC skips its own paged MOVX @Ri init (which assumes P2 at 0xA0 is the
+ * XRAM page latch, whereas 0xA0 is GPIO P3 on this MCU).
  */
-uint8_t __sdcc_external_startup(void) __naked
-{
-    __asm
-        clr  a
-        mov  _RSTSTAT, a
-        mov  a, _SP
-        dec  a
-        dec  a
-        jz   00004$
-        mov  r0, a
-        clr  a
-    00001$:
-        mov  @r0, a
-        djnz r0, 00001$
-    00004$:
-        mov  a, _SP
-        inc  a
-        mov  r1, a
-        mov  r0, #0xFF
-        clr  a
-    00005$:
-        mov  @r0, a
-        dec  r0
-        mov  a, r0
-        cjne a, ar1, 00006$
-        sjmp 00007$
-    00006$:
-        clr  a
-        sjmp 00005$
-    00007$:
-        mov  dptr, #0x0000
-        mov  r6, #0x08
-        mov  r7, #0x00
-    00002$:
-        clr  a
-        movx @dptr, a
-        inc  dptr
-        djnz r7, 00002$
-        mov  _RSTSTAT, a
-        djnz r6, 00002$
-        mov  dpl, #0x01
-        ret
-    __endasm;
-}
 
 /* Jump into the ISP bootloader (it enumerates as 0603:1020/1021) */
 void isp_jump(void) __naked
@@ -92,36 +50,6 @@ void isp_jump(void) __naked
         mov  a, #0x5A
         ljmp 0x7B00
     __endasm;
-}
-
-volatile __data uint8_t g_tick_1ms;
-volatile __data uint16_t g_ms;     /* free-running 1 ms tick counter */
-
-void timer2_isr(void) __interrupt(INT_VEC_TIMER2)
-{
-    TF2 = 0;
-    g_tick_1ms = 1u;
-    g_ms++;
-}
-
-/* Timer2-based timestamp in 0.5 us units (wraps every ~32 ms) for on-device timing */
-uint16_t app_timestamp(void)
-{
-    uint8_t h, l;
-    uint16_t ms;
-    __bit ea = EA;
-    EA = 0;
-    h = TH2;
-    l = TL2;
-    if (TF2) {                     /* overflow pending: count it and re-read */
-        h = TH2;
-        l = TL2;
-        ms = (uint16_t)(g_ms + 1u);
-    } else {
-        ms = g_ms;
-    }
-    EA = ea;
-    return (uint16_t)(ms * 2000u + (uint16_t)((((uint16_t)h << 8) | l) - 0xF82Fu));
 }
 
 static void delay_loops(uint16_t loops)
@@ -178,11 +106,11 @@ static void gpio_init(void)
     P6PCR = 0xFEu;
     P7PCR = 0xEBu;                /* also pull-ups on the sensor lines P7.1, P7.3 */
 
-    P0 = 0x00u | 0xA0u;
+    P0 = 0xA0u;
     P1 = 0x00u;
     P2 = 0x20u;
     P3 = 0x07u;
-    P4 = 0x80u | 0x0Cu;
+    P4 = 0x8Cu;
     P5 = 0x18u;
     P6 = 0x3Fu;                   /* LEDs off (active low), NCS high  */
     P7 = 0xEBu;
@@ -193,21 +121,6 @@ static void gpio_init(void)
     DRVCON = 0xC5u; P5DRV = 0x00u;
     DRVCON = 0x00u;
 }
-
-static void timer2_init(void)
-{
-    T2CON  = 0x00u;
-    T2MOD  = 0x00u;
-    RCAP2L = 0x2Fu;               /* 65536 - 2001 ticks @ 2 MHz = 1 ms */
-    RCAP2H = 0xF8u;
-    TL2    = 0x2Fu;
-    TH2    = 0xF8u;
-    TF2    = 0;
-    ET2    = 1;
-    TR2    = 1;
-}
-
-/* ----------------------------------------------------------------- inputs ---- */
 
 /* Pin sampling is done with INSCON bank bit 6 set, as the board firmware does. */
 uint8_t input_read_buttons_raw(void)
@@ -229,6 +142,118 @@ uint8_t input_read_buttons_raw(void)
     return b;
 }
 
+/* Hold any button while plugging in (60 ms) -> ISP */
+static void early_boot_init(void)
+{
+    uint8_t i;
+    EA = 0;
+    clock_and_ldo_init();
+    gpio_init();
+    delay_ms_boot(5u);
+    for (i = 0u; i < 60u; i++) {
+        if (input_read_buttons_raw() == 0u) {
+            return;
+        }
+        delay_ms_boot(1u);
+    }
+    isp_jump();
+}
+
+uint8_t __sdcc_external_startup(void) __naked
+{
+    __asm
+        clr  a
+        mov  _RSTSTAT, a
+        mov  a, _SP
+        dec  a
+        dec  a
+        jz   00004$
+        mov  r0, a
+        clr  a
+    00001$:
+        mov  @r0, a
+        djnz r0, 00001$
+    00004$:
+        mov  a, _SP
+        inc  a
+        mov  r1, a
+        mov  r0, #0xFF
+        clr  a
+    00005$:
+        mov  @r0, a
+        dec  r0
+        mov  a, r0
+        cjne a, ar1, 00006$
+        sjmp 00007$
+    00006$:
+        clr  a
+        sjmp 00005$
+    00007$:
+        mov  dptr, #0x0000
+        mov  r6, #0x08
+        mov  r7, #0x00
+    00002$:
+        clr  a
+        movx @dptr, a
+        inc  dptr
+        djnz r7, 00002$
+        mov  _RSTSTAT, a
+        djnz r6, 00002$
+        lcall _early_boot_init
+        mov  dpl, #0x01
+        ret
+    __endasm;
+}
+
+/* ----------------------------------------------------------------- timing ---- */
+
+volatile __data uint8_t  g_tick_1ms;
+volatile __data uint16_t g_ms;     /* free-running 1 ms tick counter */
+
+void timer2_isr(void) __interrupt(INT_VEC_TIMER2)
+{
+    TF2 = 0;
+    g_tick_1ms = 1u;
+    g_ms++;
+}
+
+/* Timer2-based timestamp in 0.5 us units (wraps every ~32.7 ms) without software 16x16 multiply */
+uint16_t app_timestamp(void)
+{
+    uint8_t h, l;
+    uint16_t ms, ms2000;
+    __bit ea = EA;
+    EA = 0;
+    h = TH2;
+    l = TL2;
+    if (TF2) {                     /* overflow pending: count it and re-read */
+        h = TH2;
+        l = TL2;
+        ms = (uint16_t)(g_ms + 1u);
+    } else {
+        ms = g_ms;
+    }
+    EA = ea;
+    /* ms * 2000 == ms * (2048 - 32 - 16) mod 65536 */
+    ms2000 = (uint16_t)((uint16_t)(ms << 11) - (uint16_t)(ms << 5) - (uint16_t)(ms << 4));
+    return (uint16_t)(ms2000 + (uint16_t)((((uint16_t)h << 8) | l) - 0xF82Fu));
+}
+
+static void timer2_init(void)
+{
+    T2CON  = 0x00u;
+    T2MOD  = 0x00u;
+    RCAP2L = 0x2Fu;               /* 65536 - 2001 ticks @ 2 MHz = 1 ms */
+    RCAP2H = 0xF8u;
+    TL2    = 0x2Fu;
+    TH2    = 0xF8u;
+    TF2    = 0;
+    ET2    = 1;
+    TR2    = 1;
+}
+
+/* ----------------------------------------------------------------- inputs ---- */
+
 static uint8_t read_wheel_ab(void)
 {
     uint8_t s = 0u;
@@ -242,28 +267,15 @@ static uint8_t read_wheel_ab(void)
     return s;
 }
 
-/* Hold any button while plugging in (60 ms) -> ISP */
-static void check_boot_recovery(void)
-{
-    uint8_t i;
-    delay_ms_boot(5u);
-    for (i = 0u; i < 60u; i++) {
-        if (input_read_buttons_raw() == 0u) {
-            return;
-        }
-        delay_ms_boot(1u);
-    }
-    isp_jump();
-}
-
-__xdata uint8_t g_btn_stable;      /* debounced state, bit per input */
-__xdata uint8_t g_btn_raw;
+__xdata uint8_t g_btn_stable;      /* debounced state, bit per input (XRAM for sim_verify) */
+__data  uint8_t g_btn_raw;
 static __xdata uint8_t s_db_lock[NUM_BUTTONS];
 
 /* Eager debounce: a change is accepted at once, then that input is locked for N ms */
 static uint8_t scan_buttons_1ms(void)
 {
     uint8_t raw = input_read_buttons_raw();
+    uint8_t st = g_btn_stable;
     uint8_t i, m = 1u, chg = 0u;
     uint8_t lock = g_cfg[CFGO_DEBOUNCE];
 
@@ -273,18 +285,21 @@ static uint8_t scan_buttons_1ms(void)
             s_db_lock[i]--;
             continue;
         }
-        if ((raw ^ g_btn_stable) & m) {
-            g_btn_stable ^= m;
+        if ((raw ^ st) & m) {
+            st ^= m;
             chg |= m;
             s_db_lock[i] = lock;
         }
     }
+    if (chg) {
+        g_btn_stable = st;
+    }
     return chg;
 }
 
-static __xdata uint8_t s_wheel_prev;
-static __xdata int8_t  s_wheel_q;
-__xdata int8_t g_wheel_acc;
+static __data uint8_t s_wheel_prev;
+static __data int8_t  s_wheel_q;
+__data int8_t g_wheel_acc;
 
 /* Quarter-step table indexed by (prev << 2) | cur; this encoder has a detent at 00 and at 11 */
 static const __code int8_t k_qdec[16] = {
@@ -314,9 +329,9 @@ static void poll_wheel(void)
 
 /* ------------------------------------------------------------ DPI / state ---- */
 
-__xdata uint8_t g_sniper;
-static __xdata uint8_t s_cur_cpi;
-__xdata uint8_t g_sensor_hold_ms;
+__data uint8_t g_sniper;
+__data uint8_t g_sensor_hold_ms;
+static __data uint8_t s_cur_cpi;
 
 uint8_t app_current_cpi(void)
 {
@@ -325,9 +340,9 @@ uint8_t app_current_cpi(void)
 
 void app_apply_dpi(void)
 {
-    g_sns_srad = g_cfg[CFGO_SNS_SRAD] ? g_cfg[CFGO_SNS_SRAD] : SNS_SRAD_DEFAULT;
     uint8_t idx = g_cfg[CFGO_DPI_IDX];
     uint8_t cpi = g_sniper ? g_cfg[CFGO_SNIPER] : g_cfg[(uint8_t)(CFGO_DPI + idx)];
+    g_sns_srad = g_cfg[CFGO_SNS_SRAD] ? g_cfg[CFGO_SNS_SRAD] : SNS_SRAD_DEFAULT;
     if (cpi != s_cur_cpi) {
         s_cur_cpi = cpi;
         sensor_set_cpi(cpi);
@@ -358,33 +373,38 @@ static void dpi_op(uint8_t op, uint8_t arg)
 
 /* ------------------------------------------------------------------ macro ---- */
 
-static __xdata uint8_t s_m_slot;          /* 0xFF = idle (set in main) */
-static __xdata uint8_t s_m_step;
-static __xdata uint8_t s_m_wait;
-static __xdata uint8_t s_m_mode;
-static __xdata uint8_t s_m_trigger;       /* button index that started it, 0xFF = host */
-static __xdata uint8_t s_m_toggle_on;
-__xdata uint8_t g_m_keys[6];
-__xdata uint8_t g_m_mods;
-__xdata uint8_t g_m_btn;
-__xdata uint16_t g_m_consumer;
-static __xdata uint8_t s_m_consumer_hold;
+static __data uint8_t s_m_slot;          /* 0xFF = idle (set in main) */
+static __data uint8_t s_m_step;
+static __data uint8_t s_m_wait;
+static __data uint8_t s_m_mode;
+static __data uint8_t s_m_trigger;       /* button index that started it, 0xFF = host */
+static __data uint8_t s_m_consumer_hold;
+static __bit s_m_toggle_on;
+static __bit s_m_btn_unsent;
 
-static void macro_release_all(void)
+__xdata uint8_t g_m_keys[6];             /* XRAM for sim_verify */
+__data  uint8_t g_m_mods;
+__data  uint8_t g_m_btn;
+__data  uint8_t g_m_consumer;
+
+static __xdata uint16_t s_prev_cons;
+
+static void macro_release_held(void)
 {
     uint8_t i;
     for (i = 0u; i < 6u; i++) { g_m_keys[i] = 0u; }
     g_m_mods = 0u;
     g_m_btn = 0u;
-    g_m_consumer = 0u;
-    s_m_consumer_hold = 0u;
+    s_m_btn_unsent = 0;
 }
 
 void macro_stop(void)
 {
     s_m_slot = 0xFFu;
-    s_m_toggle_on = 0u;
-    macro_release_all();
+    s_m_toggle_on = 0;
+    g_m_consumer = 0u;
+    s_m_consumer_hold = 0u;
+    macro_release_held();
 }
 
 void macro_start(uint8_t slot, uint8_t mode, uint8_t trigger)
@@ -392,7 +412,9 @@ void macro_start(uint8_t slot, uint8_t mode, uint8_t trigger)
     if (slot >= MACRO_SLOTS || g_macros[slot][0] == 0u) {
         return;
     }
-    macro_release_all();
+    g_m_consumer = 0u;
+    s_m_consumer_hold = 0u;
+    macro_release_held();
     s_m_slot = slot;
     s_m_step = 0u;
     s_m_wait = 0u;
@@ -407,15 +429,24 @@ uint8_t macro_slot_active(void)
 
 static void mkey(uint8_t code, uint8_t down)
 {
-    uint8_t i;
+    uint8_t i, empty = 6u;
     if (code >= 0xE0u && code <= 0xE7u) {
         uint8_t m = (uint8_t)(1u << (code - 0xE0u));
         if (down) { g_m_mods |= m; } else { g_m_mods &= (uint8_t)~m; }
         return;
     }
     for (i = 0u; i < 6u; i++) {
-        if (down && g_m_keys[i] == 0u) { g_m_keys[i] = code; return; }
-        if (!down && g_m_keys[i] == code) { g_m_keys[i] = 0u; }
+        uint8_t k = g_m_keys[i];
+        if (k == code) {
+            if (!down) { g_m_keys[i] = 0u; }
+            return;
+        }
+        if (k == 0u && empty == 6u) {
+            empty = i;
+        }
+    }
+    if (down && empty < 6u) {
+        g_m_keys[empty] = code;
     }
 }
 
@@ -436,38 +467,46 @@ static void macro_tick_1ms(void)
     }
     m = g_macros[s_m_slot];
     if (s_m_step >= m[0]) {
-        /* end of sequence: repeat or finish */
-        uint8_t again = 0u;
-        if (s_m_mode == MACRO_MODE_HOLD && s_m_trigger < NUM_BUTTONS &&
-            (g_btn_stable & (uint8_t)(1u << s_m_trigger))) {
-            again = 1u;
-        } else if (s_m_mode == MACRO_MODE_TOGGLE && s_m_toggle_on) {
-            again = 1u;
+        /* wait until any pending macro mouse-button edge has gone out in a USB report */
+        if (s_m_btn_unsent) {
+            return;
         }
-        if (again) {
-            macro_release_all();
+        /* end of sequence: repeat or finish (let any active 20 ms consumer tap complete) */
+        if ((s_m_mode == MACRO_MODE_HOLD && s_m_trigger < NUM_BUTTONS &&
+             (g_btn_stable & (uint8_t)(1u << s_m_trigger))) ||
+            (s_m_mode == MACRO_MODE_TOGGLE && s_m_toggle_on)) {
+            macro_release_held();
             s_m_step = 0u;
             s_m_wait = 1u;
         } else {
-            macro_stop();
+            s_m_slot = 0xFFu;
+            s_m_toggle_on = 0;
+            macro_release_held();
         }
         return;
     }
     m += (uint8_t)(1u + s_m_step * 3u);
     op = m[0];
     code = m[1];
+    if ((op == MSTEP_BTN_DOWN || op == MSTEP_BTN_UP) && s_m_btn_unsent) {
+        return; /* keep button state stable until the current polling interval sends it */
+    }
+    if (op == MSTEP_CONSUMER && g_m_consumer) {
+        /* release the previous media tap for at least one EP2 report before tapping again */
+        g_m_consumer = 0u;
+        s_m_consumer_hold = 0u;
+        return;
+    }
     s_m_wait = m[2];
     s_m_step++;
-    if (op == MSTEP_KEY_DOWN)       { mkey(code, 1u); }
-    else if (op == MSTEP_KEY_UP)    { mkey(code, 0u); }
-    else if (op == MSTEP_BTN_DOWN)  { g_m_btn |= (uint8_t)(code & 0x1Fu); }
-    else if (op == MSTEP_BTN_UP)    { g_m_btn &= (uint8_t)~code; }
-    else if (op == MSTEP_CONSUMER)  { g_m_consumer = code; s_m_consumer_hold = 20u; }
+    if (op == MSTEP_KEY_DOWN)      { mkey(code, 1u); }
+    else if (op == MSTEP_KEY_UP)   { mkey(code, 0u); }
+    else if (op == MSTEP_BTN_DOWN) { g_m_btn |= (uint8_t)(code & 0x1Fu); s_m_btn_unsent = 1; }
+    else if (op == MSTEP_BTN_UP)   { g_m_btn &= (uint8_t)~code;          s_m_btn_unsent = 1; }
+    else if (op == MSTEP_CONSUMER) { g_m_consumer = code; s_m_consumer_hold = 20u; }
 }
 
 /* ---------------------------------------------------------- button actions ---- */
-
-__xdata uint8_t g_ka_on;
 
 static void on_button_edge(uint8_t i, uint8_t down)
 {
@@ -490,10 +529,10 @@ static void on_button_edge(uint8_t i, uint8_t down)
         if (down) {
             if (a[2] == MACRO_MODE_TOGGLE) {
                 if (s_m_slot == a[1] && s_m_toggle_on) {
-                    s_m_toggle_on = 0u;       /* finish the current pass, then stop */
+                    s_m_toggle_on = 0;        /* finish the current pass, then stop */
                 } else {
                     macro_start(a[1], MACRO_MODE_TOGGLE, i);
-                    s_m_toggle_on = 1u;
+                    s_m_toggle_on = 1;
                 }
             } else {
                 macro_start(a[1], a[2], i);
@@ -502,6 +541,7 @@ static void on_button_edge(uint8_t i, uint8_t down)
     } else if (t == ACT_KEEPAWAKE) {
         if (down) {
             g_cfg[CFGO_FLAGS] ^= CFG_KA_ENABLE;
+            g_led_btn_changed = 1u;
             led_flash((g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE) ? 2u : 1u, 2u);
         }
     } else if (t == ACT_POLL) {
@@ -509,6 +549,7 @@ static void on_button_edge(uint8_t i, uint8_t down)
             uint8_t d = g_cfg[CFGO_POLL_DIV];
             d = (d >= 8u) ? 1u : (uint8_t)(d << 1);
             g_cfg[CFGO_POLL_DIV] = d;
+            g_led_btn_changed = 1u;
             led_flash(4u, (d == 1u) ? 4u : (d == 2u) ? 3u : (d == 4u) ? 2u : 1u);
         }
     }
@@ -516,14 +557,17 @@ static void on_button_edge(uint8_t i, uint8_t down)
 
 /* ---------------------------------------------------------------- reports ---- */
 
-static __xdata int16_t  s_acc_x, s_acc_y;
+#define ACC_CLAMP 30000            /* 30000 + max 12-bit delta (2048) <= INT16_MAX (32767) */
+
+static __data  int16_t s_acc_x, s_acc_y;
+__data  uint8_t g_mouse_btns;
+static __data  uint8_t s_prev_btn;
+static __data  uint8_t s_poll_ctr;
+
 static __xdata uint8_t  s_mouse_rep[7];
-static __xdata uint8_t  s_prev_btn;
-static __xdata uint8_t  s_kbd_rep[9];
+__xdata uint8_t g_kbd_rep[9];
 static __xdata uint8_t  s_prev_kbd[9];
-static __xdata uint8_t  s_cons_rep[3];
-static __xdata uint16_t s_prev_cons;
-static __xdata uint8_t  s_poll_ctr;
+__xdata uint8_t g_cons_rep[3];
 __xdata uint16_t g_idle_ms;
 __xdata uint16_t g_idle_s;
 __xdata int16_t  g_live_dx, g_live_dy;
@@ -541,10 +585,10 @@ static void add_motion(int16_t dx, int16_t dy)
     if (f & CFG_INVERT_Y) { dy = (int16_t)-dy; }
     s_acc_x += dx;
     s_acc_y += dy;
-    if (s_acc_x > 32000)  { s_acc_x = 32000; }
-    if (s_acc_x < -32000) { s_acc_x = -32000; }
-    if (s_acc_y > 32000)  { s_acc_y = 32000; }
-    if (s_acc_y < -32000) { s_acc_y = -32000; }
+    if (s_acc_x > ACC_CLAMP)  { s_acc_x = ACC_CLAMP; }
+    if (s_acc_x < -ACC_CLAMP) { s_acc_x = -ACC_CLAMP; }
+    if (s_acc_y > ACC_CLAMP)  { s_acc_y = ACC_CLAMP; }
+    if (s_acc_y < -ACC_CLAMP) { s_acc_y = -ACC_CLAMP; }
     g_live_dx += dx;
     g_live_dy += dy;
 }
@@ -552,43 +596,49 @@ static void add_motion(int16_t dx, int16_t dy)
 static uint8_t compute_mouse_buttons(void)
 {
     uint8_t i, m = 1u, out = g_m_btn;
-    for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1)) {
-        const __xdata uint8_t *a = CFG_ACTION(i);
-        if ((g_btn_stable & m) && a[0] == ACT_MOUSE) {
+    uint8_t st = g_btn_stable;
+    const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
+    for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1), a += 3u) {
+        if ((st & m) && a[0] == ACT_MOUSE) {
             out |= a[1];
         }
     }
-    return (uint8_t)(out & 0x1Fu);
+    out &= 0x1Fu;
+    g_mouse_btns = out;
+    return out;
 }
 
 static void build_kbd_and_consumer(void)
 {
     uint8_t i, m = 1u, n = 0u, k;
+    uint8_t st = g_btn_stable;
+    uint8_t mods = g_m_mods;
     uint16_t cons = g_m_consumer;
+    const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
 
-    s_kbd_rep[0] = REPORT_ID_KEYBOARD;
-    s_kbd_rep[1] = g_m_mods;
-    s_kbd_rep[2] = 0u;
-    for (i = 3u; i < 9u; i++) { s_kbd_rep[i] = 0u; }
+    g_kbd_rep[0] = REPORT_ID_KEYBOARD;
+    g_kbd_rep[2] = 0u;
+    for (i = 3u; i < 9u; i++) { g_kbd_rep[i] = 0u; }
     for (i = 0u; i < 6u; i++) {
-        if (g_m_keys[i] && n < 6u) { s_kbd_rep[(uint8_t)(3u + n)] = g_m_keys[i]; n++; }
+        k = g_m_keys[i];
+        if (k && n < 6u) { g_kbd_rep[(uint8_t)(3u + n)] = k; n++; }
     }
-    for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1)) {
-        const __xdata uint8_t *a = CFG_ACTION(i);
-        if (!(g_btn_stable & m)) {
+    for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1), a += 3u) {
+        if (!(st & m)) {
             continue;
         }
         if (a[0] == ACT_KEY) {
-            s_kbd_rep[1] |= a[1];
+            mods |= a[1];
             k = a[2];
-            if (k && n < 6u) { s_kbd_rep[(uint8_t)(3u + n)] = k; n++; }
+            if (k && n < 6u) { g_kbd_rep[(uint8_t)(3u + n)] = k; n++; }
         } else if (a[0] == ACT_CONSUMER) {
             cons = (uint16_t)a[1] | ((uint16_t)a[2] << 8);
         }
     }
-    s_cons_rep[0] = REPORT_ID_CONSUMER;
-    s_cons_rep[1] = (uint8_t)(cons & 0xFFu);
-    s_cons_rep[2] = (uint8_t)(cons >> 8);
+    g_kbd_rep[1]  = mods;
+    g_cons_rep[0] = REPORT_ID_CONSUMER;
+    g_cons_rep[1] = (uint8_t)(cons & 0xFFu);
+    g_cons_rep[2] = (uint8_t)(cons >> 8);
 }
 
 static void send_ep2_reports(void)
@@ -598,17 +648,17 @@ static void send_ep2_reports(void)
 
     build_kbd_and_consumer();
     for (i = 1u; i < 9u; i++) {
-        if (s_kbd_rep[i] != s_prev_kbd[i]) { diff = 1u; break; }
+        if (g_kbd_rep[i] != s_prev_kbd[i]) { diff = 1u; break; }
     }
     if (diff) {
-        if (usb_try_send_ep2(s_kbd_rep, 9u)) {
-            for (i = 0u; i < 9u; i++) { s_prev_kbd[i] = s_kbd_rep[i]; }
+        if (usb_try_send_ep2(g_kbd_rep, 9u)) {
+            for (i = 0u; i < 9u; i++) { s_prev_kbd[i] = g_kbd_rep[i]; }
         }
         return; /* one EP2 report per tick */
     }
-    cons = (uint16_t)s_cons_rep[1] | ((uint16_t)s_cons_rep[2] << 8);
+    cons = (uint16_t)g_cons_rep[1] | ((uint16_t)g_cons_rep[2] << 8);
     if (cons != s_prev_cons) {
-        if (usb_try_send_ep2(s_cons_rep, 3u)) {
+        if (usb_try_send_ep2(g_cons_rep, 3u)) {
             s_prev_cons = cons;
         }
     }
@@ -617,6 +667,9 @@ static void send_ep2_reports(void)
 static void keepawake_tick_1ms(void)
 {
     uint16_t interval;
+    if (g_usb_suspended) {
+        return;
+    }
     if (s_ka_phase) {
         if (++s_ka_timer >= 40u) {   /* move back after 40 ms: net zero */
             s_ka_timer = 0u;
@@ -634,8 +687,8 @@ static void keepawake_tick_1ms(void)
     }
     interval = (uint16_t)g_cfg[CFGO_KA_INTERVAL] | ((uint16_t)g_cfg[CFGO_KA_INTERVAL + 1u] << 8);
     if (g_idle_s >= interval) {
-        g_idle_s  = 0u;
-        g_idle_ms = 0u;
+        g_idle_s   = 0u;
+        g_idle_ms  = 0u;
         s_ka_move  = (int8_t)g_cfg[CFGO_KA_DIST];
         s_ka_phase = 1u;
         s_ka_timer = 0u;
@@ -673,6 +726,7 @@ static void report_tick_1ms(uint8_t activity)
     w = (g_cfg[CFGO_FLAGS] & CFG_WHEEL_INV) ? (int8_t)-raw : raw;
     send = (btn != s_prev_btn) || s_acc_x || s_acc_y || w;
     if (!send) {
+        s_m_btn_unsent = 0;
         return;
     }
     x = s_acc_x;
@@ -686,6 +740,7 @@ static void report_tick_1ms(uint8_t activity)
     s_mouse_rep[6] = 0u;
     if (usb_try_send_mouse(s_mouse_rep)) {
         s_prev_btn = btn;
+        s_m_btn_unsent = 0;
         s_acc_x = 0;
         s_acc_y = 0;
         g_wheel_acc = (int8_t)(g_wheel_acc - raw);
@@ -701,12 +756,12 @@ static void reset_report_state(void)
     s_prev_cons = 0xFFFFu;
     s_acc_x = 0;
     s_acc_y = 0;
+    s_m_btn_unsent = 0;
 }
 
 /* ------------------------------------------------------- first-boot marker ---- */
 
-#define BOOT_MARK_ADDR   0x6600u
-#define BOOT_MARK_SECTOR 0x33u
+#define BOOT_MARK_ADDR 0x6600u
 
 static uint8_t boot_verified(void)
 {
@@ -721,7 +776,7 @@ static void boot_mark_verified(void)
     XPAGE     = (uint8_t)(BOOT_MARK_ADDR >> 8);
     IB_OFFSET = (uint8_t)(BOOT_MARK_ADDR & 0xFFu);
     IB_DATA   = 0xA5u;
-    IB_CON1   = 0x6Eu;
+    IB_CON1   = SSP_CMD_PROGRAM;
     IB_CON2   = 0x05u;
     IB_CON3   = 0x0Au;
     IB_CON4   = 0x09u;
@@ -747,15 +802,9 @@ static void boot_mark_verified(void)
 __xdata uint16_t g_tick_load;
 __xdata uint16_t g_tick_load_max;
 
-static void measure_tick_load(void)
+static void measure_tick_load(uint16_t t0)
 {
-    uint8_t h, l;
-    uint16_t t;
-    do {
-        h = TH2;
-        l = TL2;
-    } while (h != TH2);
-    t = (uint16_t)((((uint16_t)h << 8) | l) - 0xF82Fu);
+    uint16_t t = (uint16_t)(app_timestamp() - t0);
     g_tick_load = t;
     if (t > g_tick_load_max) {
         g_tick_load_max = t;
@@ -765,7 +814,9 @@ static void measure_tick_load(void)
 /* first-boot failsafe state (globals so the simulator tests can reach them) */
 __xdata uint16_t g_boot_ms;
 __xdata uint16_t g_cfg_ms;
-/* Settings changed with the mouse's own buttons (DPI stage, LED mode/brightness/on-off) are
+__xdata uint8_t  g_boot_verified;
+
+/* Settings changed with the mouse's own buttons (DPI stage, LED, keep-awake, polling) are
  * stored 3 s after the last change, unless the configurator has unsaved edits pending. */
 static __xdata uint16_t s_autosave_ms;
 static void button_autosave_tick_1ms(void)
@@ -779,18 +830,13 @@ static void button_autosave_tick_1ms(void)
     }
 }
 
-__xdata uint8_t  g_boot_verified;
-
 void main(void)
 {
     __xdata int16_t dx, dy;
+    uint16_t tick_t0;
     uint8_t chg, i, m, activity;
 
-    EA = 0;
-    clock_and_ldo_init();
-    gpio_init();
-    check_boot_recovery();          /* must stay first: recovery path for a bad build */
-
+    /* Clock, GPIO, and held-button recovery already ran in early_boot_init() (page 0) */
     s_m_slot = 0xFFu;
     config_load();
     g_sns_srad = g_cfg[CFGO_SNS_SRAD] ? g_cfg[CFGO_SNS_SRAD] : SNS_SRAD_DEFAULT;
@@ -830,6 +876,7 @@ void main(void)
             continue;
         }
         g_tick_1ms = 0u;
+        tick_t0 = app_timestamp();
 
         /* first boot after flashing: no enumeration within 10 s -> back to ISP */
         if (!g_boot_verified) {
@@ -856,7 +903,7 @@ void main(void)
 
         if (g_sensor_hold_ms) {
             g_sensor_hold_ms--;     /* host is talking to the sensor: pause motion reads */
-        } else if (sensor_read_motion(&dx, &dy)) {
+        } else if (!g_usb_suspended && sensor_read_motion(&dx, &dy)) {
             add_motion(dx, dy);
             activity = 1u;
         }
@@ -864,12 +911,15 @@ void main(void)
         if (g_wheel_acc) {
             activity = 1u;
         }
+        if (g_usb_suspended && ((chg & g_btn_stable) || g_wheel_acc)) {
+            usb_remote_wakeup();
+        }
 
         macro_tick_1ms();
         keepawake_tick_1ms();
         report_tick_1ms(activity);
         led_tick_1ms();
         button_autosave_tick_1ms();
-        measure_tick_load();
+        measure_tick_load(tick_t0);
     }
 }
