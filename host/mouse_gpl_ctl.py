@@ -17,6 +17,11 @@ over hidraw. No dependencies beyond the Python standard library. Linux only.
                                                keepawake  poll  none
   mouse_gpl_ctl.py macro show SLOT | macro play SLOT | macro clear SLOT
   mouse_gpl_ctl.py macro set SLOT "kd:a 20, ku:a 20, bd:left 15, bu:left 0, wait:100, media:mute"
+  mouse_gpl_ctl.py led                          show LED settings
+  mouse_gpl_ctl.py led mode NAME                dpi breathe spectrum wave custom custom-breathe
+                                                reactive comet spectrum-breathe off
+  mouse_gpl_ctl.py led brightness 0..100 | led speed 1..10 | led color RRGGBB
+  mouse_gpl_ctl.py led test rows|red|green|blue|N|all|off   (hardware check patterns)
   mouse_gpl_ctl.py save | defaults [--save] | reload | isp
   mouse_gpl_ctl.py sensor read REG [N] | sensor write REG VAL | sensor dump
   mouse_gpl_ctl.py sensor burst WREG WVAL RREG N [--no-write] [--raw]
@@ -31,19 +36,23 @@ import time
 VID, PID = 0x3402, 0x0200
 CFG_SIZE = 64
 CFGO = dict(DPI_COUNT=2, DPI_IDX=3, DPI=4, DPI_COLOR=12, SNIPER=20, POLL_DIV=21, DEBOUNCE=22,
-            FLAGS=23, KA_INTERVAL=24, KA_DIST=26, BUTTONS=28)
+            FLAGS=23, KA_INTERVAL=24, KA_DIST=26, LED_BRIGHT=27, BUTTONS=28,
+            LED_MODE=53, LED_SPEED=54, LED_RGB=55)
 FLAGS = {"invert-x": 0x01, "invert-y": 0x02, "swap-xy": 0x04, "wheel-invert": 0x08,
          "led-off": 0x10, "keepawake": 0x20}
 COLORS = ["off", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 BUTTON_NAMES = ["Left (P0.5)", "Right (P0.7)", "Middle (P4.2)", "Back (P4.3)",
-                "Forward (P7.0)", "DPI (P6.1)", "extra (P7.6)", "extra (P7.7)"]
+                "Forward (P7.0)", "DPI (P6.1)", "LED mode (P7.6)", "Profile (P7.7)"]
 MOUSE_BTN = {"left": 1, "right": 2, "middle": 4, "back": 8, "forward": 16}
 MODS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04, "gui": 0x08, "win": 0x08, "super": 0x08,
         "rctrl": 0x10, "rshift": 0x20, "ralt": 0x40, "rgui": 0x80}
 MEDIA = {"volup": 0xE9, "voldown": 0xEA, "mute": 0xE2, "play": 0xCD, "next": 0xB5, "prev": 0xB6,
          "stop": 0xB7, "calc": 0x192, "mail": 0x18A, "browser": 0x196, "home": 0x223,
          "back": 0x224, "forward": 0x225, "refresh": 0x227}
-ACT = dict(none=0, mouse=1, key=2, media=3, dpi=4, macro=5, keepawake=6, poll=7)
+ACT = dict(none=0, mouse=1, key=2, media=3, dpi=4, macro=5, keepawake=6, poll=7, led=8)
+LED_OPS = ["mode", "toggle", "brightness", "speed", "set"]
+LED_MODES = ["dpi", "breathe", "spectrum", "wave", "custom", "custom-breathe", "reactive",
+             "comet", "spectrum-breathe", "off"]
 DPI_OPS = ["cycle", "up", "down", "sniper", "set"]
 MACRO_MODES = ["once", "hold", "toggle"]
 MSTEP = {"kd": 1, "ku": 2, "bd": 3, "bu": 4, "wait": 5, "media": 6}
@@ -179,6 +188,9 @@ def describe_action(a):
         return f"dpi:{op}" + (f":{p2}" if p1 == 4 else "")
     if t == 5:
         return f"macro:{p1}:{MACRO_MODES[p2] if p2 < 3 else '?'}"
+    if t == 8:
+        op = LED_OPS[p1] if p1 < len(LED_OPS) else "?"
+        return f"led:{op}" + (f":{LED_MODES[p2] if p2 < len(LED_MODES) else '?'}" if p1 == 4 else "")
     return {0: "none", 6: "keepawake", 7: "poll"}.get(t, f"type{t}")
 
 
@@ -208,6 +220,9 @@ def parse_action(spec):
     if kind == "macro":
         mode = MACRO_MODES.index(parts[2]) if len(parts) > 2 else 0
         return [5, int(parts[1]), mode]
+    if kind == "led":
+        op = LED_OPS.index(parts[1]) if len(parts) > 1 else 0
+        return [8, op, LED_MODES.index(parts[2]) if op == 4 else 0]
     if kind in ("keepawake", "poll"):
         return [ACT[kind], 0, 0]
     raise SystemExit(f"unknown action '{spec}'")
@@ -338,6 +353,38 @@ def main(argv):
         else:
             i = int(argv[1])
             m.set_cfg(CFGO["BUTTONS"] + 3 * i, parse_action(argv[2]))
+    elif cmd == "led":
+        if len(argv) == 1:
+            cfg = m.get_cfg()
+            mode = cfg[CFGO["LED_MODE"]]
+            rgb = cfg[CFGO["LED_RGB"]:CFGO["LED_RGB"] + 3]
+            print(f"  mode       : {LED_MODES[mode] if mode < len(LED_MODES) else mode}"
+                  f"{'  (LEDs switched off)' if cfg[CFGO['FLAGS']] & 0x10 else ''}")
+            print(f"  brightness : {round(cfg[CFGO['LED_BRIGHT']] * 100 / 255)} %")
+            print(f"  speed      : {cfg[CFGO['LED_SPEED']]}")
+            print(f"  color      : {rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}")
+        elif argv[1] == "mode":
+            m.set_cfg(CFGO["LED_MODE"], [LED_MODES.index(argv[2])])
+        elif argv[1] == "brightness":
+            m.set_cfg(CFGO["LED_BRIGHT"], [max(0, min(255, round(int(argv[2]) * 255 / 100)))])
+        elif argv[1] == "speed":
+            m.set_cfg(CFGO["LED_SPEED"], [int(argv[2])])
+        elif argv[1] == "color":
+            v = int(argv[2].lstrip("#"), 16)
+            m.set_cfg(CFGO["LED_RGB"], [v >> 16, (v >> 8) & 0xFF, v & 0xFF])
+        elif argv[1] == "test":
+            t = argv[2]
+            pat = {"off": 0, "red": 1, "green": 2, "blue": 3, "all": 0x20}.get(t)
+            if t == "rows":
+                for name, p in (("row 1 (expected red)", 1), ("row 2 (expected green)", 2),
+                                ("row 3 (expected blue)", 3)):
+                    print(name)
+                    m.request(0x0F, [p])
+                    time.sleep(2)
+                pat = 0
+            elif pat is None:
+                pat = 0x10 + int(t)
+            m.request(0x0F, [pat])
     elif cmd == "macro":
         slot = int(argv[2])
         if argv[1] == "show":

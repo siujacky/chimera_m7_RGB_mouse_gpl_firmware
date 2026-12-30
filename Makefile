@@ -6,7 +6,7 @@ PYTHON   ?= python3
 SINOWISP ?= /home/jackysiu/Work/chimera_km7/bin/sinowisp
 
 BUILD    := build
-FW_SRCS  := firmware/main.c firmware/usb.c firmware/sensor.c firmware/config.c firmware/vendor.c
+FW_SRCS  := firmware/main.c firmware/usb.c firmware/sensor.c firmware/config.c firmware/vendor.c firmware/led.c
 FW_HDRS  := $(wildcard firmware/*.h)
 FW_OBJS  := $(patsubst firmware/%.c,$(BUILD)/%.rel,$(FW_SRCS))
 

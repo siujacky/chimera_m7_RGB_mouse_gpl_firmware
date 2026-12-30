@@ -105,7 +105,8 @@ def check_static(build_dir, syms):
 
     # usb_init() runs in main() before EA = 1, so it cannot be pre-empted by the ISRs
     m = reach("_main", skip={"_usb_init"})
-    u, t = reach("_usb_isr"), reach("_timer2_isr")
+    u, t, l = reach("_usb_isr"), reach("_timer2_isr"), reach("_led_isr")
+    assert not l, f"led_isr must not call anything: {sorted(l)}"
     assert not (m & u), f"main and usb_isr share callees: {sorted(m & u)}"
     assert not (m & t), f"main and timer2_isr share callees: {sorted(m & t)}"
     assert not (u & t), f"usb_isr and timer2_isr share callees: {sorted(u & t)}"
@@ -220,7 +221,7 @@ def main():
     d = xdumps(out, rs, 33)
     assert len(d) == len(reqs), out[-1500:]
     assert d[0][1] == 0x01 and d[0][2] == 0 and d[0][3:5] == [ord('M'), ord('G')], f"GET_INFO {d[0][:8]}"
-    assert d[1][3:5] == [0, 24] and d[1][5:13] == [0x4D, 0x01, 0x04, 0x01, 0x0B, 0x15, 0x2A, 0x3F], f"GET_CONFIG {d[1][:16]}"
+    assert d[1][3:5] == [0, 24] and d[1][5:13] == [0x4D, 0x02, 0x04, 0x01, 0x0B, 0x15, 0x2A, 0x3F], f"GET_CONFIG {d[1][:16]}"
     assert d[2][2] == 0, "SET_CONFIG rejected"
     assert d[3][5:7] == [0x0B, 0x15], f"invalid CPI values were not sanitised: {d[3][:10]}"
     assert d[4][2] == 0 and d[5][2] == 0, "macro write / play failed"

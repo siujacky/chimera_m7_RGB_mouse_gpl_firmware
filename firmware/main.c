@@ -24,6 +24,7 @@
 #include "config.h"
 #include "vendor.h"
 #include "app.h"
+#include "led.h"
 
 /* ---------------------------------------------------------------- startup ---- */
 
@@ -311,44 +312,6 @@ static void poll_wheel(void)
     }
 }
 
-/* -------------------------------------------------------------------- LED ---- */
-
-static __xdata uint8_t s_led_color;
-static __xdata uint8_t s_flash_color;
-static __xdata uint8_t s_flash_count;     /* half-periods remaining */
-static __xdata uint8_t s_flash_timer;
-
-void led_flash(uint8_t color, uint8_t times)
-{
-    s_flash_color = color;
-    s_flash_count = (uint8_t)(times * 2u);
-    s_flash_timer = 0u;
-}
-
-static void led_output(uint8_t color)
-{
-    uint8_t p = (uint8_t)(P6 | LED_MASK_ALL);
-    if (color & 1u) { p &= (uint8_t)~LED_MASK_R; }
-    if (color & 2u) { p &= (uint8_t)~LED_MASK_G; }
-    if (color & 4u) { p &= (uint8_t)~LED_MASK_B; }
-    P6 = p;
-}
-
-static void led_tick_1ms(void)
-{
-    uint8_t c = s_led_color;
-    if (s_flash_count) {
-        if (++s_flash_timer >= 120u) {
-            s_flash_timer = 0u;
-            s_flash_count--;
-        }
-        c = (s_flash_count & 1u) ? s_flash_color : 0u;
-    } else if (g_cfg[CFGO_FLAGS] & CFG_LED_OFF) {
-        c = 0u;
-    }
-    led_output(c);
-}
-
 /* ------------------------------------------------------------ DPI / state ---- */
 
 __xdata uint8_t g_sniper;
@@ -369,7 +332,6 @@ void app_apply_dpi(void)
         s_cur_cpi = cpi;
         sensor_set_cpi(cpi);
     }
-    s_led_color = g_sniper ? 7u : g_cfg[(uint8_t)(CFGO_DPI_COLOR + idx)];
 }
 
 static void dpi_op(uint8_t op, uint8_t arg)
@@ -386,8 +348,12 @@ static void dpi_op(uint8_t op, uint8_t arg)
     } else if (op == DPI_OP_SET) {
         if (arg < n) { idx = arg; }
     }
-    g_cfg[CFGO_DPI_IDX] = idx;
+    if (g_cfg[CFGO_DPI_IDX] != idx) {
+        g_cfg[CFGO_DPI_IDX] = idx;
+        g_led_btn_changed = 1u;     /* remember the stage across unplugging */
+    }
     app_apply_dpi();
+    led_show_dpi();
 }
 
 /* ------------------------------------------------------------------ macro ---- */
@@ -508,7 +474,12 @@ static void on_button_edge(uint8_t i, uint8_t down)
     const __xdata uint8_t *a = CFG_ACTION(i);
     uint8_t t = a[0];
 
-    if (t == ACT_DPI) {
+    if (down) {
+        led_on_press();
+    }
+    if (t == ACT_LED) {
+        led_button(a[1], a[2], down);
+    } else if (t == ACT_DPI) {
         if (a[1] == DPI_OP_SNIPER) {
             g_sniper = down;
             app_apply_dpi();
@@ -794,6 +765,20 @@ static void measure_tick_load(void)
 /* first-boot failsafe state (globals so the simulator tests can reach them) */
 __xdata uint16_t g_boot_ms;
 __xdata uint16_t g_cfg_ms;
+/* Settings changed with the mouse's own buttons (DPI stage, LED mode/brightness/on-off) are
+ * stored 3 s after the last change, unless the configurator has unsaved edits pending. */
+static __xdata uint16_t s_autosave_ms;
+static void button_autosave_tick_1ms(void)
+{
+    if (g_led_btn_changed) {
+        g_led_btn_changed = 0u;
+        s_autosave_ms = 3000u;
+    }
+    if (s_autosave_ms && --s_autosave_ms == 0u && !g_cfg_dirty) {
+        config_save();
+    }
+}
+
 __xdata uint8_t  g_boot_verified;
 
 void main(void)
@@ -820,6 +805,7 @@ void main(void)
     g_boot_verified = boot_verified();
     g_boot_ms = 0u;
     g_cfg_ms  = 0u;
+    led_init();
     timer2_init();
     usb_init();
     EA = 1;
@@ -883,6 +869,7 @@ void main(void)
         keepawake_tick_1ms();
         report_tick_1ms(activity);
         led_tick_1ms();
+        button_autosave_tick_1ms();
         measure_tick_load();
     }
 }

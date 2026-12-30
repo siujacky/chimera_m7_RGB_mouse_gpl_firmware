@@ -76,6 +76,7 @@
     <button data-tab="dpi" class="active">DPI</button>
     <button data-tab="buttons">Buttons</button>
     <button data-tab="macros">Macros</button>
+    <button data-tab="led">Lighting</button>
     <button data-tab="perf">Performance</button>
     <button data-tab="live">Live &amp; sensor</button>
     <button data-tab="firmware">Firmware</button>
@@ -131,6 +132,27 @@
     </div>
   </section>
 
+  <!-- Lighting -->
+  <section id="tab-led">
+    <div class="grid2">
+      <div class="card">
+        <h2>Lighting</h2>
+        <p class="sub">The mouse has 7 RGB LEDs. The LED button on the mouse steps through the effects; holding it for a second switches the lights on or off.</p>
+        <label class="row"><span>Lights on</span><input type="checkbox" id="ledOn" data-need="gpl"></label>
+        <label class="row"><span>Effect</span><select id="ledMode" data-need="gpl"></select></label>
+        <label class="row"><span>Brightness</span><input type="range" id="ledBright" min="0" max="255" data-need="gpl"><span id="ledBrightVal" class="mono"></span></label>
+        <label class="row"><span>Speed</span><input type="range" id="ledSpeed" min="1" max="10" data-need="gpl"><span id="ledSpeedVal" class="mono"></span></label>
+        <label class="row"><span>Custom colour</span><input type="color" id="ledColor" data-need="gpl"></label>
+        <p class="sub">"DPI colour" effects use the colour of the current DPI stage (DPI tab). The custom colour is used by the custom and reactive effects.</p>
+      </div>
+      <div class="card">
+        <h2>LED check</h2>
+        <p class="sub">Test patterns, to check the LEDs and their colours. They are not saved; "Back to effect" ends the test.</p>
+        <div id="ledTests" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- Performance -->
   <section id="tab-perf">
     <div class="grid2">
@@ -141,12 +163,11 @@
         <p class="sub">A click is sent on the first 1 ms scan. Debounce is how long the switch is then ignored. Raise it if you get double clicks.</p>
       </div>
       <div class="card">
-        <h2>Axes and LED</h2>
+        <h2>Axes</h2>
         <label class="row"><span>Invert X</span><input type="checkbox" data-flag="1" data-need="gpl"></label>
         <label class="row"><span>Invert Y</span><input type="checkbox" data-flag="2" data-need="gpl"></label>
         <label class="row"><span>Swap X / Y</span><input type="checkbox" data-flag="4" data-need="gpl"></label>
         <label class="row"><span>Invert wheel</span><input type="checkbox" data-flag="8" data-need="gpl"></label>
-        <label class="row"><span>LED off</span><input type="checkbox" data-flag="16" data-need="gpl"></label>
       </div>
       <div class="card">
         <h2>Keep-awake</h2>
@@ -240,17 +261,24 @@ const KNOWN_BOOTLOADER_SHA256 = "6f95a04a21d2a5265d07a47c6e4e2bffd688f538281a9d8
 const KNOWN_STOCK_FW_SHA256 = "055add2f15228c3f3bbe34a0d414832934e3ce0067aeed6232b1342254699639";
 const FW_SIZE = 0x7000, FULL_SIZE = 0x8000, PAGE = 0x800;
 const CMD = { INFO: 1, GET_CFG: 2, SET_CFG: 3, SAVE: 4, DEFAULTS: 5, RELOAD: 6, MACRO_READ: 7, MACRO_WRITE: 8,
-              SNS_READ: 9, SNS_WRITE: 10, LIVE: 12, PLAY: 13 };
-const O = { COUNT: 2, IDX: 3, DPI: 4, COLOR: 12, SNIPER: 20, POLL: 21, DEBOUNCE: 22, FLAGS: 23, KA_INT: 24, KA_DIST: 26, BUTTONS: 28 };
+              SNS_READ: 9, SNS_WRITE: 10, LIVE: 12, PLAY: 13, LED_TEST: 15 };
+const O = { COUNT: 2, IDX: 3, DPI: 4, COLOR: 12, SNIPER: 20, POLL: 21, DEBOUNCE: 22, FLAGS: 23, KA_INT: 24, KA_DIST: 26, LED_BRIGHT: 27, BUTTONS: 28,
+            LED_MODE: 53, LED_SPEED: 54, LED_RGB: 55 };
+const FLAG_LED_OFF = 16;
+const LED_MODES = [["DPI colour, steady", 0], ["DPI colour, breathing", 1], ["Spectrum cycle", 2], ["Rainbow wave", 3], ["Custom colour, steady", 4],
+                   ["Custom colour, breathing", 5], ["Reactive (lights on click)", 6], ["Comet", 7], ["Spectrum breathing", 8], ["Off", 9]];
+const LED_OPS = [["Next effect (hold: on/off)", 0], ["Lights on/off", 1], ["Brightness step", 2], ["Speed step", 3], ["Go to effect", 4]];
+const LED_TESTS = [["Back to effect", 0], ["Red only", 1], ["Green only", 2], ["Blue only", 3], ["All white", 0x20],
+                   ...[0, 1, 2, 3, 4, 5, 6].map(i => ["LED " + (i + 1), 0x10 + i])];
 const COLORS = [["Off", "#222"], ["Red", "#f33"], ["Green", "#3c3"], ["Yellow", "#ec3"], ["Blue", "#36f"], ["Magenta", "#d3d"], ["Cyan", "#3dd"], ["White", "#fff"]];
-const INPUTS = ["Left", "Right", "Middle (wheel click)", "Back (side)", "Forward (side)", "DPI button", "Extra input 7", "Extra input 8"];
+const INPUTS = ["Left", "Right", "Middle (wheel click)", "Back (side)", "Forward (side)", "DPI button", "LED button", "Profile button"];
 const MOUSE_BTNS = [["Left", 1], ["Right", 2], ["Middle", 4], ["Back", 8], ["Forward", 16]];
 const MEDIA = [["Volume up", 0xE9], ["Volume down", 0xEA], ["Mute", 0xE2], ["Play / pause", 0xCD], ["Next track", 0xB5],
                ["Previous track", 0xB6], ["Stop", 0xB7], ["Calculator", 0x192], ["Mail", 0x18A], ["Browser home", 0x223],
                ["Browser back", 0x224], ["Browser forward", 0x225], ["Refresh", 0x227]];
 const DPI_OPS = [["Cycle stages", 0], ["Next stage", 1], ["Previous stage", 2], ["Sniper (hold)", 3], ["Go to stage", 4]];
 const MACRO_MODES = [["Play once", 0], ["Repeat while held", 1], ["Toggle on/off", 2]];
-const ACTIONS = [["Disabled", 0], ["Mouse button", 1], ["Keyboard key", 2], ["Media key", 3], ["DPI", 4], ["Macro", 5], ["Keep-awake on/off", 6], ["Cycle polling rate", 7]];
+const ACTIONS = [["Disabled", 0], ["Mouse button", 1], ["Keyboard key", 2], ["Media key", 3], ["DPI", 4], ["Macro", 5], ["Keep-awake on/off", 6], ["Cycle polling rate", 7], ["Lighting", 8]];
 const MODS = [["Ctrl", 1], ["Shift", 2], ["Alt", 4], ["Win", 8]];
 const MSTEPS = [["Key down", 1], ["Key up", 2], ["Mouse down", 3], ["Mouse up", 4], ["Wait", 5], ["Media tap", 6]];
 
@@ -484,12 +512,18 @@ function actionSetting(td, a, onChange) {
     const m = mk(MACRO_MODES, p2); m.style.marginLeft = "6px";
     const fire = () => onChange([5, +s.value, +m.value]);
     s.onchange = fire; m.onchange = fire;
+  } else if (t === 8) {
+    const s = mk(LED_OPS, p1);
+    const md = mk(LED_MODES, p2);
+    md.style.marginLeft = "6px"; md.hidden = p1 !== 4;
+    const fire = () => onChange([8, +s.value, +s.value === 4 ? +md.value : 0]);
+    s.onchange = fire; md.onchange = fire;
   } else {
     td.innerHTML = '<span style="color:var(--muted)">–</span>';
   }
 }
 function defaultAction(t) {
-  return { 0: [0, 0, 0], 1: [1, 1, 0], 2: [2, 0, 0x04], 3: [3, 0xE9, 0], 4: [4, 0, 0], 5: [5, 0, 0], 6: [6, 0, 0], 7: [7, 0, 0] }[t];
+  return { 0: [0, 0, 0], 1: [1, 1, 0], 2: [2, 0, 0x04], 3: [3, 0xE9, 0], 4: [4, 0, 0], 5: [5, 0, 0], 6: [6, 0, 0], 7: [7, 0, 0], 8: [8, 0, 0] }[t];
 }
 function renderButtons() {
   const tb = $("btnTable").tBodies[0];
@@ -554,6 +588,13 @@ function renderPerf() {
   $("debounce").value = cfg[O.DEBOUNCE];
   $("debounceVal").textContent = cfg[O.DEBOUNCE] + " ms";
   document.querySelectorAll("[data-flag]").forEach(cb => cb.checked = !!(cfg[O.FLAGS] & +cb.dataset.flag));
+  $("ledOn").checked = !(cfg[O.FLAGS] & FLAG_LED_OFF);
+  $("ledMode").value = String(cfg[O.LED_MODE]);
+  $("ledBright").value = cfg[O.LED_BRIGHT];
+  $("ledBrightVal").textContent = Math.round(cfg[O.LED_BRIGHT] * 100 / 255) + " %";
+  $("ledSpeed").value = cfg[O.LED_SPEED];
+  $("ledSpeedVal").textContent = cfg[O.LED_SPEED];
+  $("ledColor").value = "#" + [0, 1, 2].map(i => cfg[O.LED_RGB + i].toString(16).padStart(2, "0")).join("");
   $("kaInterval").value = cfg[O.KA_INT] | (cfg[O.KA_INT + 1] << 8);
   $("kaDist").value = cfg[O.KA_DIST];
 }
@@ -769,7 +810,17 @@ async function reconnectAfterFlash(saved) {
       try { await attach(d); } catch (e) { log("Reconnect: " + e.message); return; }
       if (isGpl && saved) {
         log("Restoring your settings…");
-        await writeConfig(0, saved.cfg);
+        if (saved.cfg[1] === cfg[1]) {
+          await writeConfig(0, saved.cfg);
+        } else {
+          /* settings layout changed between firmware versions: keep what both have (DPI,
+             response, axes, keep-awake, the six normal buttons); new settings get defaults */
+          const merged = cfg.slice();
+          merged.set(saved.cfg.subarray(2, 27), 2);
+          merged.set(saved.cfg.subarray(28, 46), 28);
+          await writeConfig(0, merged);
+          log("The new firmware has new settings (lighting): those start at their defaults.");
+        }
         for (let s = 0; s < 8; s++) await writeMacro(s, saved.macros[s]);
         await vreq(CMD.SAVE);
         await attach(d);
@@ -819,10 +870,23 @@ $("sniper").onchange = e => setCfg(O.SNIPER, [regOf(+e.target.value)]);
 $("poll").onchange = e => setCfg(O.POLL, [+e.target.value]);
 $("debounce").oninput = e => $("debounceVal").textContent = e.target.value + " ms";
 $("debounce").onchange = e => setCfg(O.DEBOUNCE, [+e.target.value]);
-document.querySelectorAll("[data-flag]").forEach(cb => cb.onchange = () => {
-  const f = [...document.querySelectorAll("[data-flag]")].reduce((m, c) => m | (c.checked ? +c.dataset.flag : 0), 0);
-  setCfg(O.FLAGS, [f]);
-});
+const flagsFromUi = () => [...document.querySelectorAll("[data-flag]")].reduce((m, c) => m | (c.checked ? +c.dataset.flag : 0), 0) |
+                         ($("ledOn").checked ? 0 : FLAG_LED_OFF);
+document.querySelectorAll("[data-flag]").forEach(cb => cb.onchange = () => setCfg(O.FLAGS, [flagsFromUi()]));
+$("ledOn").onchange = () => setCfg(O.FLAGS, [flagsFromUi()]);
+opt($("ledMode"), LED_MODES, 0);
+$("ledMode").onchange = e => setCfg(O.LED_MODE, [+e.target.value]);
+$("ledBright").oninput = e => $("ledBrightVal").textContent = Math.round(+e.target.value * 100 / 255) + " %";
+$("ledBright").onchange = e => setCfg(O.LED_BRIGHT, [+e.target.value]);
+$("ledSpeed").oninput = e => $("ledSpeedVal").textContent = e.target.value;
+$("ledSpeed").onchange = e => setCfg(O.LED_SPEED, [+e.target.value]);
+$("ledColor").onchange = e => { const v = parseInt(e.target.value.slice(1), 16); setCfg(O.LED_RGB, [v >> 16, (v >> 8) & 0xFF, v & 0xFF]); };
+for (const [name, pat] of LED_TESTS) {
+  const b = document.createElement("button");
+  b.className = "btn"; b.textContent = name; b.dataset.need = "gpl"; b.dataset.ledTest = pat;
+  b.onclick = async () => { try { await vreq(CMD.LED_TEST, [pat]); } catch (e) { setStatus("Error: " + e.message, "bad"); } };
+  $("ledTests").appendChild(b);
+}
 $("kaInterval").onchange = e => { const v = Math.max(5, Math.min(65535, +e.target.value | 0)); setCfg(O.KA_INT, [v & 0xFF, v >> 8]); };
 $("kaDist").onchange = e => setCfg(O.KA_DIST, [Math.max(1, Math.min(50, +e.target.value | 0))]);
 

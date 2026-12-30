@@ -86,7 +86,7 @@ static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     0u,                                           /* flags */
     (uint8_t)(240u & 0xFFu), (uint8_t)(240u >> 8), /* keep-awake: 240 s idle */
     1u,                                           /* keep-awake: 1 px nudge */
-    0u,
+    160u,                                         /* LED brightness */
     /* buttons: {type, p1, p2} */
     ACT_MOUSE, 0x01u, 0u,       /* 0 P0.5 Left    */
     ACT_MOUSE, 0x02u, 0u,       /* 1 P0.7 Right   */
@@ -94,9 +94,12 @@ static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     ACT_MOUSE, 0x08u, 0u,       /* 3 P4.3 Back    */
     ACT_MOUSE, 0x10u, 0u,       /* 4 P7.0 Forward */
     ACT_DPI,   DPI_OP_CYCLE, 0u,/* 5 P6.1 DPI     */
-    ACT_NONE,  0u, 0u,          /* 6 P7.6         */
-    ACT_NONE,  0u, 0u,          /* 7 P7.7         */
-    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u
+    ACT_LED,   LED_OP_MODE, 0u, /* 6 P7.6 LED mode button (factory: LED mode / hold = off) */
+    ACT_LED,   LED_OP_BRIGHT, 0u,/* 7 P7.7 (factory: profile switch) */
+    0u,                         /* sensor t_SRAD: default */
+    LED_MODE_WAVE, 5u,          /* LED effect, speed */
+    0x00u, 0x80u, 0xFFu,        /* custom colour */
+    0u, 0u, 0u, 0u, 0u, 0u
 };
 
 void config_defaults(void)
@@ -156,14 +159,20 @@ void config_sanitize(void)
     g_cfg[CFGO_KA_INTERVAL + 1u] = (uint8_t)(ka >> 8);
     if (g_cfg[CFGO_KA_DIST] < 1u)  { g_cfg[CFGO_KA_DIST] = 1u; }
     if (g_cfg[CFGO_KA_DIST] > 50u) { g_cfg[CFGO_KA_DIST] = 50u; }
+    if (g_cfg[CFGO_LED_MODE] >= LED_MODES) { g_cfg[CFGO_LED_MODE] = LED_MODE_WAVE; }
+    if (g_cfg[CFGO_LED_SPEED] < 1u || g_cfg[CFGO_LED_SPEED] > 10u) { g_cfg[CFGO_LED_SPEED] = 5u; }
 
     for (i = 0u; i < NUM_BUTTONS; i++) {
         a = CFG_ACTION(i);
-        if (a[0] > ACT_POLL) {
+        if (a[0] > ACT_LED) {
             a[0] = ACT_NONE;
         }
         if (a[0] == ACT_MACRO && (a[1] >= MACRO_SLOTS || a[2] > MACRO_MODE_TOGGLE)) {
             a[0] = ACT_NONE;
+        }
+        if (a[0] == ACT_LED && (a[1] > LED_OP_SET_MODE || a[2] >= LED_MODES)) {
+            a[1] = LED_OP_MODE;
+            a[2] = 0u;
         }
         if (a[0] == ACT_DPI && a[1] > DPI_OP_SET) {
             a[1] = DPI_OP_CYCLE;

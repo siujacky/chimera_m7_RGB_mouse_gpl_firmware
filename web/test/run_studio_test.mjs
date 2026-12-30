@@ -66,7 +66,7 @@ for (let t = 0; t < 30000; t += 200) {
   if (await ev(`__mock.mode === "isp" && document.getElementById("log").textContent.includes("Reading the whole chip")`)) break;
   await sleep(200);
 }
-check(await waitFor(`/Click \\"Connect mouse\\"|Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 40000), "flash finished");
+check(await waitFor(`/Click \\"Connect mouse\\"|Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 120000), "flash finished");
 let L = await logText();
 check(L.includes("Bootloader: known") && L.includes("stock firmware (known version)"), "real factory dump recognised: known bootloader + known stock firmware");
 check(L.includes("Verified all 28,672 bytes"), "read-back verify passed");
@@ -76,7 +76,7 @@ check(await mockFlashMatches(), "chip now holds exactly the built-in GPL image")
 check(JSON.stringify(await ev(`__mock.vec`)) === JSON.stringify([image[1], image[2]]), "reset vector copy written to 0x6FFC/D during the write");
 check((await ev(`__mock.flash.subarray(0x7000).every((b,i)=>true) && __mock.errors`)).length === 0, "bootloader never written, protocol errors: none");
 await click("#btnConnect");
-check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.1")`), "reconnect shows Mouse GPL v1.1: " + await ev(`document.getElementById("statusText").textContent`));
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.2")`), "reconnect shows Mouse GPL v1.2: " + await ev(`document.getElementById("statusText").textContent`));
 check(!(await ev(`document.querySelector('[data-tab=dpi]').disabled`)), "config tabs enabled");
 
 
@@ -102,11 +102,24 @@ await ev(`(()=>{const s=document.querySelectorAll("#macroTable tbody tr")[1].que
 await click("#macroWrite");
 check(await waitFor(`__mock.fw().macros[0][0] === 2 && __mock.fw().macros[0][1] === 1 && __mock.fw().macros[0][4] === 2`), "macro 1 written (key down A, key up A)");
 await click("#macroPlay"); check(await waitFor(`__mock.log.includes("play 0")`), "test play sends PLAY_MACRO");
+await ev(`(()=>{const s=document.getElementById("ledMode"); s.value="5"; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[53] === 5`), "lighting effect -> custom breathing");
+await ev(`(()=>{const s=document.getElementById("ledBright"); s.value="64"; s.dispatchEvent(new Event("change"));})()`);
+await ev(`(()=>{const s=document.getElementById("ledColor"); s.value="#ff8800"; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[27] === 64 && __mock.fw().cfg[55] === 255 && __mock.fw().cfg[56] === 0x88 && __mock.fw().cfg[57] === 0`), "brightness 25 % and custom colour #ff8800");
+await ev(`(()=>{const c=document.getElementById("ledOn"); c.checked=false; c.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`(__mock.fw().cfg[23] & 16) && (__mock.fw().cfg[23] & 32)`), "lights off sets the LED flag and keeps the other flags");
+await ev(`(()=>{const s=document.querySelectorAll("#btnTable tbody tr")[7].querySelector("select"); s.value="8"; s.dispatchEvent(new Event("change"));})()`);
+await waitFor(`__mock.fw().cfg[28+21] === 8 && __mock.fw().cfg[28+22] === 0`);
+await ev(`(()=>{const s=document.querySelectorAll("#btnTable tbody tr")[7].querySelectorAll("td")[2].querySelector("select"); s.value="1"; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[28+21] === 8 && __mock.fw().cfg[28+22] === 1`), "profile button -> lighting on/off");
+await ev(`document.querySelector("[data-led-test='18']").click()`, true);
+check(await waitFor(`__mock.log.includes("ledtest 18")`), "LED check button sends LED_TEST for LED 3");
 await click("#btnSave"); check(await waitFor(`__mock.savedFw().cfg[6] === 42`), "save persists to the mouse");
 const before = await ev(`Array.from(__mock.savedFw().cfg)`);
 await ev(`document.querySelector("[data-tab=firmware]").click()`);
 await click("#btnFlash");
-check(await waitFor(`/Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 40000), "reflash finished");
+check(await waitFor(`/Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 120000), "reflash finished");
 L = await logText();
 check(L.includes("Mouse GPL firmware") && !L.includes("ERROR") && !L.includes("confirm"), "GPL image recognised, no unknown-firmware prompt");
 check(!(await ev(`__mock.downloads`)).includes("mouse_stock_backup_28k.bin"), "no stock backup when replacing GPL with GPL");

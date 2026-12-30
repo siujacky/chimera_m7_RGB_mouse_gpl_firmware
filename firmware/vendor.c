@@ -12,6 +12,7 @@
 #include "config.h"
 #include "sensor.h"
 #include "app.h"
+#include "led.h"
 
 #define CHUNK_MAX 24u
 #define SENSOR_HOLD_MS 250u
@@ -208,6 +209,11 @@ void vendor_process(void)
         g_live_dx = 0;
         g_live_dy = 0;
         g_live_wheel = 0;
+        break;
+
+    case VCMD_LED_TEST:
+        g_led_test = a1;
+        r[0] = a1;
         break;
 
     case VCMD_SENSOR_TIMING:

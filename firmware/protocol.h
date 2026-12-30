@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 1u
+#define FW_VER_MINOR 2u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -45,6 +45,8 @@
 #define VCMD_LIVE          0x0Cu /* -> raw_btn, motion, dx lo/hi, dy lo/hi, wheel, idle_s lo/hi,
                                     stable_btn, worst tick load lo/hi (0.5 us units)          */
 #define VCMD_PLAY_MACRO    0x0Du /* [slot]                                                          */
+#define VCMD_LED_TEST      0x0Fu /* [pattern] 0 = back to effects; 1..3 = all LEDs row 0/1/2 only;
+                                    0x10+n = LED n white; 0x20 = all rows all LEDs full */
 #define VCMD_SENSOR_TIMING 0x0Eu /* [set, srad] -> srad. set=1: t_SRAD = srad delay units (1..255),
                                     also stored in config byte CFGO_SNS_SRAD (0 = default)          */
 
@@ -73,6 +75,25 @@
 #define ACT_MACRO     5u /* p1 = slot, p2 = MACRO_MODE_*                                       */
 #define ACT_KEEPAWAKE 6u /* toggle keep-awake                                                  */
 #define ACT_POLL      7u /* cycle polling rate 1000 -> 500 -> 250 -> 125                       */
+#define ACT_LED       8u /* p1 = LED_OP_*, p2 = mode for LED_OP_SET_MODE                       */
+
+#define LED_OP_MODE     0u /* short press: next effect; hold 1 s: LEDs on/off */
+#define LED_OP_TOGGLE   1u /* LEDs on/off */
+#define LED_OP_BRIGHT   2u /* brightness 25 -> 50 -> 75 -> 100 % */
+#define LED_OP_SPEED    3u /* effect speed 2 -> 4 -> 6 -> 8 -> 10 */
+#define LED_OP_SET_MODE 4u
+
+#define LED_MODE_DPI        0u /* static, DPI stage colour        */
+#define LED_MODE_BREATHE    1u /* breathing, DPI stage colour     */
+#define LED_MODE_SPECTRUM   2u /* all LEDs cycle through colours  */
+#define LED_MODE_WAVE       3u /* rainbow wave across the LEDs    */
+#define LED_MODE_CUSTOM     4u /* static custom colour            */
+#define LED_MODE_CUSTOM_BR  5u /* breathing custom colour         */
+#define LED_MODE_REACTIVE   6u /* custom colour on click, fades   */
+#define LED_MODE_COMET      7u /* DPI colour running around       */
+#define LED_MODE_SPEC_BR    8u /* breathing through the spectrum  */
+#define LED_MODE_OFF        9u
+#define LED_MODES          10u
 
 #define DPI_OP_CYCLE  0u
 #define DPI_OP_UP     1u
@@ -93,7 +114,7 @@
 #define CFG_KA_ENABLE  0x20u
 
 #define CFG_MAGIC 0x4Du /* 'M' */
-#define CFG_VERSION 1u
+#define CFG_VERSION 2u
 
 /* Byte offsets inside the 64-byte config (also the wire format for GET/SET_CONFIG) */
 #define CFGO_MAGIC        0u
@@ -108,10 +129,13 @@
 #define CFGO_FLAGS        23u
 #define CFGO_KA_INTERVAL  24u /* u16 seconds idle before a keep-awake nudge (5..3600) */
 #define CFGO_KA_DIST      26u /* 1..50 px */
-#define CFGO_LED_BRIGHT   27u /* reserved */
+#define CFGO_LED_BRIGHT   27u /* 0..255 */
 #define CFGO_BUTTONS      28u /* 8 x {type, p1, p2} = 24 bytes */
 #define CFGO_SNS_SRAD     52u /* sensor t_SRAD override, 0 = firmware default */
-#define CFGO_RESERVED     53u /* 53..63 */
+#define CFGO_LED_MODE     53u /* LED_MODE_* */
+#define CFGO_LED_SPEED    54u /* 1..10 */
+#define CFGO_LED_RGB      55u /* custom colour R, G, B */
+#define CFGO_RESERVED     58u /* 58..63 */
 #define CFG_SIZE          64u
 
 /* ---- Macros: 8 slots x 64 bytes. byte 0 = step count (0..21), then 3-byte steps ---- */

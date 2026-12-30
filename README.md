@@ -12,13 +12,16 @@ was only read to learn the board's wiring (see `../analysis/HARDWARE.md`); none 
 | Sniper button | hold for a low CPI, LED turns white |
 | Polling rate | 1000 / 500 / 250 / 125 Hz |
 | Debounce | eager: a click registers on the first 1 ms scan, then 0–30 ms lockout (default 4) |
-| Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle |
+| Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle, lighting |
+| Lighting | 7 RGB LEDs: 10 effects (DPI colour steady / breathing, spectrum, rainbow wave, custom colour steady / breathing, reactive, comet, spectrum breathing, off), brightness, speed, custom colour; DPI changes flash the stage colour |
 | Macros | 8 slots × 21 steps (key / mouse button down-up, media tap, 0–255 ms delays); play once, repeat while held, or toggle |
 | Keep-awake | after N idle seconds, nudge the pointer N px and back (net zero) |
 | Sensor access | read/write any register, burst reads for frame-capture experiments, adjustable t_SRAD |
 | Settings | applied live; `save` stores them in a wear-levelled flash journal |
 
-Default buttons: Left, Right, Middle, Back, Forward, DPI cycle (inputs 6 and 7 unused).
+Default buttons: Left, Right, Middle, Back, Forward, DPI cycle, LED button (short press: next
+effect, hold 1 s: lights on/off), profile button (brightness step). Changes made with the
+buttons on the mouse are saved by themselves after 3 s.
 Default DPI: 418 / **798** / 1596 / 2394 CPI (red / green / blue / magenta).
 
 ## Safety and recovery
@@ -72,6 +75,12 @@ host/mouse_gpl_ctl.py button 3 macro:0:hold
 host/mouse_gpl_ctl.py poll 1000
 host/mouse_gpl_ctl.py debounce 2
 host/mouse_gpl_ctl.py keepawake on 240 1
+host/mouse_gpl_ctl.py led                          # show lighting settings
+host/mouse_gpl_ctl.py led mode wave                # dpi breathe spectrum wave custom custom-breathe reactive comet spectrum-breathe off
+host/mouse_gpl_ctl.py led brightness 60
+host/mouse_gpl_ctl.py led color ff8800
+host/mouse_gpl_ctl.py led test rows                # hardware check: red, green, blue in turn
+host/mouse_gpl_ctl.py button 7 led:toggle          # or led:mode, led:brightness, led:speed, led:set:comet
 host/mouse_gpl_ctl.py save
 host/mouse_gpl_ctl.py sensor dump
 ```
@@ -82,6 +91,7 @@ host/mouse_gpl_ctl.py sensor dump
 |---|---|
 | `firmware/main.c` | startup, recovery checks, buttons, wheel, actions, macros, keep-awake, LED, reports |
 | `firmware/usb.c` | USB HID stack (EP0 machine from the Chimera KM7 GPL firmware) |
+| `firmware/led.c` | 7-LED RGB matrix: PWM columns, row-scan interrupt, effects |
 | `firmware/sensor.c` | PAW3212-class 3-wire driver |
 | `firmware/config.c` | config defaults/validation, flash journal, macro storage |
 | `firmware/vendor.c` | vendor feature-report protocol (runs in the main loop, never in an interrupt) |

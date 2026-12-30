@@ -29,4 +29,5 @@ void    usb_isr(void) __interrupt(7);
 uint8_t usb_try_send_mouse(const __xdata uint8_t *rep7);
 uint8_t usb_try_send_ep2(const __xdata uint8_t *buf, uint8_t len);
 
+
 #endif /* MOUSE_USB_H */

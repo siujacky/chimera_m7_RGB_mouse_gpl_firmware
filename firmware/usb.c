@@ -139,9 +139,20 @@ static void ep0_stall(void)
     EP0CON |= (uint8_t)(EPCON_IEPSTL | EPCON_OEPSTL | EPCON_OEPRDY);
 }
 
+/* Arm OUT reception on EP0. The controller ignores the OEPRDY write while its overwrite /
+ * overrun flags are set (they latch when a SETUP arrives before the previous transfer's
+ * events were served, and can re-latch after the first clear), so clear them first, as
+ * the factory firmware does. Called at every step of a transfer: a status OUT that is
+ * never armed is NAKed until the host times out. */
+static void ep0_arm_out(void)
+{
+    USBIF1 &= (uint8_t)~(USBIF1_OW | USBIF1_OVER);
+    EP0CON |= EPCON_OEPRDY;
+}
+
 static void ep0_ack_status_in(void)
 {
-    EP0CON |= EPCON_OEPRDY;
+    ep0_arm_out();
     s_ep0_stage = EP0_STATUS_IN;
     IEP0CNT &= 0xF0u;
     EP0CON |= EPCON_IEPRDY;
@@ -150,6 +161,7 @@ static void ep0_ack_status_in(void)
 static void ep0_send_next_chunk(void)
 {
     uint8_t n, i;
+    ep0_arm_out();                  /* keep the status OUT armed (see ep0_arm_out) */
     if (s_in_done) {
         s_ep0_stage = EP0_STATUS_OUT;
         return;
@@ -188,7 +200,7 @@ static void ep0_start_in_code(const __code uint8_t *ptr, uint16_t len, uint16_t 
     s_in_exact_wlen = (len == wlen) ? 1u : 0u;
     s_in_done       = 0u;
     s_ep0_stage     = EP0_DATA_IN;
-    EP0CON |= EPCON_OEPRDY;
+    ep0_arm_out();
     ep0_send_next_chunk();
 }
 
@@ -207,7 +219,7 @@ static void ep0_start_in_xdata(uint16_t len, uint16_t wlen)
     s_in_exact_wlen = (len == wlen) ? 1u : 0u;
     s_in_done       = 0u;
     s_ep0_stage     = EP0_DATA_IN;
-    EP0CON |= EPCON_OEPRDY;
+    ep0_arm_out();
     ep0_send_next_chunk();
 }
 
@@ -221,7 +233,7 @@ static void ep0_start_out(uint8_t target, uint16_t wlen)
     s_out_expected = (uint8_t)wlen;
     s_out_got      = 0u;
     s_ep0_stage    = EP0_DATA_OUT;
-    EP0CON |= EPCON_OEPRDY;
+    ep0_arm_out();
 }
 
 /* Called from the main loop. Interrupts are masked only for the short copy. */
@@ -525,6 +537,21 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
         USBIF1 &= (uint8_t)~(USBIF1_SOF | USBIF1_RESM | USBIF1_SUSP);
     }
 
+    /* Same order as the factory firmware: acknowledge SETUP first, then the overwrite and
+     * overrun flags as a separate write. Measured on the mouse: clearing all three in one
+     * write left EP0 dead (no IN answered) after a SETUP that overran the previous transfer. */
+    if (if1 & USBIF1_SETUP) {
+        USBIF1 &= (uint8_t)~USBIF1_SETUP;
+    }
+    if (if1 & (uint8_t)(USBIF1_SETUP | USBIF1_OW | USBIF1_OVER)) {
+        USBIF1 &= (uint8_t)~(USBIF1_OW | USBIF1_OVER);
+        if (if1 & (uint8_t)(USBIF1_OW | USBIF1_OVER)) {
+            if (!(if1 & USBIF1_SETUP) && s_ep0_stage != EP0_IDLE) {
+                ep0_arm_out();
+            }
+        }
+    }
+
     if (if1 & USBIF1_SETUP) {
         if ((USBIF2 & USBIF2_IEP0) && s_ep0_stage == EP0_STATUS_IN) {
             if (s_addr_pending) {
@@ -536,7 +563,6 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
                 g_usb_isp_requested = 1u;
             }
         }
-        USBIF1 &= (uint8_t)~(USBIF1_SETUP | USBIF1_OVER | USBIF1_OW);
         USBIF2 &= (uint8_t)~(USBIF2_IEP0 | USBIF2_OEP0);
         s_ep0_stage     = EP0_IDLE;
         s_addr_pending  = 0u;
@@ -570,11 +596,13 @@ void usb_isr(void) __interrupt(INT_VEC_USB)
                 s_out_target = OUT_TARGET_NONE;
                 ep0_ack_status_in();
             } else {
-                EP0CON |= EPCON_OEPRDY;
+                ep0_arm_out();
             }
         } else {
+            /* Status packet of an IN transfer (or a stray OUT): transfer over; re-arm OUT
+             * reception the way the factory firmware does (clear the overrun flag first). */
             s_ep0_stage = EP0_IDLE;
-            EP0CON |= EPCON_OEPRDY;
+            ep0_arm_out();
         }
     }
 
