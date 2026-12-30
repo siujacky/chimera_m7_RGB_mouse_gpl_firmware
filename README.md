@@ -129,18 +129,10 @@ host/mouse_gpl_ctl.py led status
 `led test 1` .. `led test 7` lights one LED at a time, to see which number is where on the mouse.
 The web page has the same controls on the Lighting tab.
 
-From your own program, send a 33-byte HID feature report with ID 8 to the vendor interface:
-
-| Byte | Value |
-|---|---|
-| 0 | `0x08` (report ID) |
-| 1 | `0x10` (LED override command) |
-| 2 | LED mask: bit 0 = LED 1 … bit 6 = LED 7 (`0x7F` = all, `0` = only read the state) |
-| 3, 4, 5 | red, green, blue (0–255) |
-| 6 | style: 0 = clear, 1 = steady, 2 = blink, 3 = breathe |
-
-Then read feature report 8 back: byte 1 repeats the command, byte 2 is the status (0 = done,
-1 = busy, read again; 2 = rejected) and byte 3 is the mask of LEDs that are overridden now.
+From your own program: send feature report 8 with `08 10 <mask> <R> <G> <B> <style>` (mask bit 0 =
+LED 1 … bit 6 = LED 7; style 0 clear, 1 steady, 2 blink, 3 breathe). The full description, byte
+tables and examples are in [docs/HID_PROTOCOL.md](docs/HID_PROTOCOL.md), and
+[host/led_notify_example.py](host/led_notify_example.py) is a small standalone script to copy from.
 
 ## Layout
 
@@ -148,11 +140,15 @@ Then read feature report 8 back: byte 1 repeats the command, byte 2 is the statu
 |---|---|
 | `firmware/main.c` | startup, recovery checks, buttons, wheel, actions, macros, keep-awake, LED, reports |
 | `firmware/usb.c` | USB HID stack (EP0 machine from the Chimera KM7 GPL firmware) |
-| `firmware/led.c` | 7-LED RGB matrix: PWM columns, row-scan interrupt, effects |
+| `firmware/led.c` | 7-LED RGB matrix: PWM columns, row-scan interrupt, effects, per-LED overrides |
 | `firmware/sensor.c` | PAW3212-class 3-wire driver |
 | `firmware/config.c` | config defaults/validation, flash journal, macro storage |
 | `firmware/vendor.c` | vendor feature-report protocol (runs in the main loop, never in an interrupt) |
 | `firmware/protocol.h` | protocol and config layout shared with the host tool |
+| `docs/HID_PROTOCOL.md` | the HID protocol for your own programs: commands, settings layout, single-LED control |
+| `docs/HARDWARE.md` | pin map, LED matrix, PWM and USB controller notes |
+| `host/mouse_gpl_ctl.py` | command-line tool |
+| `host/led_notify_example.py` | small standalone example: light one LED over HID |
 | `tools/make_image.py` | builds and checks the 28 KiB ISP image and the simulator image |
 | `tools/sim_verify.py` | pre-flash verification suite |
 | `host/mouse_gpl_ctl.py` | configuration CLI |
