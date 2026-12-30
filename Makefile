@@ -18,7 +18,7 @@ BOOTLOADER   := $(BUILD)/bootloader_local.bin
 OUT          := $(BUILD)/mouse_gpl
 ISP_ARGS     := --platform sh68f881 --vendor_id 0x3402 --product_id 0x0200 --isp_iface_num 1 --isp_report_id 5
 
-.PHONY: all firmware check flash restore-stock clean
+.PHONY: all firmware check flash restore-stock web clean
 
 all: firmware
 
@@ -41,6 +41,13 @@ firmware: $(BUILD)/firmware.ihx $(BOOTLOADER)
 
 check: firmware
 	$(PYTHON) tools/sim_verify.py $(BUILD)/firmware.ihx $(OUT)_sim_32k.hex
+
+# Single-file WebHID configurator + flasher with the checked firmware built in
+web: check
+	mkdir -p release
+	$(PYTHON) tools/embed_firmware_html.py $(OUT)_isp.bin firmware/protocol.h web/mouse_gpl_studio.html release/mouse_gpl_studio.html
+	cp $(OUT)_isp.bin release/mouse_gpl_isp.bin
+	node web/test/run_studio_test.mjs release/mouse_gpl_studio.html $(FACTORY_FULL) release/mouse_gpl_isp.bin
 
 flash: check
 	$(SINOWISP) write $(ISP_ARGS) $(OUT)_isp.bin

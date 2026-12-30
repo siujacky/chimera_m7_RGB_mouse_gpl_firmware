@@ -40,7 +40,25 @@ make flash   # check, then flash with sinowisp (the running firmware switches it
 Needs `sdcc` (with `ucsim_51`) and sinowisp. The udev rule `../63-sinowealth-mouse.rules` gives
 your user access to the mouse; `62-sinowealth-isp.rules` covers the bootloader.
 
-## Configure
+## Web studio (configure and flash from the browser)
+
+`release/mouse_gpl_studio.html` is one self-contained file with the checked firmware built in.
+Open it in Chrome, Edge or another Chromium browser (straight from disk is fine) and:
+
+- **Configure** DPI stages and colours, sniper CPI, button actions, macros (with key recording),
+  polling rate, debounce, axis options and keep-awake; watch buttons, motion and wheel live; read
+  and write sensor registers.
+- **Flash a new mouse**: works from the stock firmware or Mouse GPL. The page switches the mouse to
+  its bootloader, reads the whole chip, checks the bootloader and current firmware against known
+  hashes, saves a backup of the stock firmware, then writes, reads back, verifies and starts the new
+  firmware. An unknown bootloader or firmware makes it ask first. With "Keep my settings" it copies
+  DPI, buttons and macros across a reflash.
+
+Linux needs the udev rules for `3402:0200` and `0603:1020/1021` so Chrome can open the devices.
+`make web` rebuilds the page after `make check` and runs its headless-Chrome tests
+(`web/test/`: a simulated mouse and bootloader, including the real factory dump).
+
+## Configure from the command line
 
 ```sh
 host/mouse_gpl_ctl.py info
@@ -71,5 +89,7 @@ host/mouse_gpl_ctl.py sensor dump
 | `tools/make_image.py` | builds and checks the 28 KiB ISP image and the simulator image |
 | `tools/sim_verify.py` | pre-flash verification suite |
 | `host/mouse_gpl_ctl.py` | configuration CLI |
+| `web/mouse_gpl_studio.html` | WebHID studio template (`make web` embeds the firmware into `release/`) |
+| `tools/embed_firmware_html.py` | embeds the ISP image + SHA-256 into the studio page |
 
 Licence: GPL-3.0-or-later (see `LICENSE`).

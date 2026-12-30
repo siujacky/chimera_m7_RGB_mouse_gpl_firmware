@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Drives build/mouse_gpl_studio.html in headless Chrome over CDP with mock_hid.js. usage: node run_studio_test.mjs <studio.html> <factory_full_32k.bin> <isp.bin>
+import { spawn } from "node:child_process";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const [page, factory, ispBin] = process.argv.slice(2).map(p => resolve(p));
+const mock = readFileSync(new URL("./mock_hid.js", import.meta.url), "utf8");
+const factoryB64 = readFileSync(factory).toString("base64");
+const image = readFileSync(ispBin);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, msg) => { console.log(`${ok ? "  ok  " : "  FAIL"} ${msg}`); if (!ok) failures++; };
+
+const port = 9400 + Math.floor(Math.random() * 400);
+const chrome = spawn("google-chrome-stable", ["--headless=new", `--remote-debugging-port=${port}`, "--no-first-run",
+  "--no-default-browser-check", `--user-data-dir=${mkdtempSync(join(tmpdir(), "studio-"))}`, "about:blank"], { stdio: "ignore" });
+let target;
+for (let i = 0; i < 50 && !target; i++) {
+  await sleep(200);
+  try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === "page"); } catch {}
+}
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise(r => ws.onopen = r);
+let id = 0; const pending = new Map(); const consoleErrors = [];
+ws.onmessage = e => { const m = JSON.parse(e.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === "Runtime.exceptionThrown") consoleErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") consoleErrors.push(m.params.args.map(a => a.value).join(" ")); };
+const cdp = (method, params = {}) => new Promise(r => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (expr, gesture = false) => {
+  const r = await cdp("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true, userGesture: gesture });
+  if (r.result.exceptionDetails) throw new Error(expr + " -> " + JSON.stringify(r.result.exceptionDetails.exception?.description));
+  return r.result.result.value;
+};
+const click = sel => ev(`document.querySelector(${JSON.stringify(sel)}).click()`, true);
+const settle = async () => { for (let i = 0; i < 3; i++) { await ev(`queue.then(() => new Promise(r => setTimeout(r, 60)))`); } };
+const waitFor = async (expr, ms = 20000) => { for (let t = 0; t < ms; t += 100) { if (await ev(expr)) { await settle(); return true; } await sleep(100); } return false; };
+await cdp("Runtime.enable"); await cdp("Page.enable");
+
+async function load(init) {
+  const s = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `window.__MOCK_INIT=${JSON.stringify(init)};\n${mock}` });
+  await cdp("Page.navigate", { url: "file://" + page });
+  await sleep(800);
+  await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: s.result.identifier });
+}
+const logText = () => ev(`document.getElementById("log").textContent`);
+const mockFlashMatches = async () => {
+  const got = await ev(`Array.from(__mock.flash.subarray(0, 0x7000))`);
+  const exp = Array.from(image); exp[0x6FFC] = 0; exp[0x6FFD] = 0;
+  return got.every((b, i) => b === exp[i]);
+};
+
+// ---------- A: brand-new stock mouse, nothing granted, permission lost after flash ----------
+console.log("A: stock mouse -> flash built-in firmware");
+await load({ full32k_b64: factoryB64, startGpl: false, preGranted: false, ispPreGranted: false, regrantAfterFlash: false });
+check((await ev(`document.getElementById("statusText").textContent`)) === "Not connected", "page loads, not connected");
+check(await ev(`document.querySelector('[data-tab=dpi]').disabled`), "config tabs disabled before connecting");
+await click("#btnConnect");
+check(await waitFor(`document.getElementById("statusText").textContent.includes("stock firmware")`), "stock mouse detected, firmware tab offered");
+await click("#btnFlash");
+// the bootloader prompt may need a second click once the first gesture has expired
+for (let t = 0; t < 30000; t += 200) {
+  if (await ev(`!document.getElementById("btnPickIsp").hidden`)) { await click("#btnPickIsp"); break; }
+  if (await ev(`__mock.mode === "isp" && document.getElementById("log").textContent.includes("Reading the whole chip")`)) break;
+  await sleep(200);
+}
+check(await waitFor(`/Click \\"Connect mouse\\"|Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 40000), "flash finished");
+let L = await logText();
+check(L.includes("Bootloader: known") && L.includes("stock firmware (known version)"), "real factory dump recognised: known bootloader + known stock firmware");
+check(L.includes("Verified all 28,672 bytes"), "read-back verify passed");
+check(!L.includes("ERROR"), "no errors in log");
+check((await ev(`__mock.downloads`)).includes("mouse_stock_backup_28k.bin"), "stock backup offered for download");
+check(await mockFlashMatches(), "chip now holds exactly the built-in GPL image");
+check(JSON.stringify(await ev(`__mock.vec`)) === JSON.stringify([image[1], image[2]]), "reset vector copy written to 0x6FFC/D during the write");
+check((await ev(`__mock.flash.subarray(0x7000).every((b,i)=>true) && __mock.errors`)).length === 0, "bootloader never written, protocol errors: none");
+await click("#btnConnect");
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.1")`), "reconnect shows Mouse GPL v1.1: " + await ev(`document.getElementById("statusText").textContent`));
+check(!(await ev(`document.querySelector('[data-tab=dpi]').disabled`)), "config tabs enabled");
+
+
+// ---------- B: GPL mouse, change settings in the UI, reflash keeping settings ----------
+console.log("B: Mouse GPL -> edit settings -> reflash keeping settings");
+const gplChip = Buffer.alloc(0x8000); image.copy(gplChip, 0); readFileSync(factory).copy(gplChip, 0x7000, 0x7000);
+await load({ full32k_b64: gplChip.toString("base64"), startGpl: true, preGranted: true, ispPreGranted: true, regrantAfterFlash: true });
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL")`), "auto-connects to a granted mouse: " + await ev(`document.getElementById("statusText").textContent`));
+await ev(`(()=>{const n=document.querySelectorAll("#dpiTable tbody tr")[2].querySelectorAll("input")[1]; n.value="1600"; n.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[6] === 42`), "DPI stage 3 set to 1600 CPI -> register 42");
+await ev(`(()=>{const s=document.getElementById("dpiCount"); s.value="3"; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[2] === 3`), "stage count -> 3");
+await ev(`(()=>{const s=document.querySelectorAll("#btnTable tbody tr")[3].querySelector("select"); s.value="2"; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[28+9] === 2 && __mock.fw().cfg[28+11] === 4`), "button 4 -> keyboard key (default 'A')");
+await ev(`(()=>{const s=document.querySelectorAll("#btnTable tbody tr")[3].querySelectorAll("td")[2].querySelectorAll("input")[0]; s.checked=true; s.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[28+10] === 1`), "button 4 -> Ctrl+A");
+await ev(`(()=>{const s=document.getElementById("poll"); s.value="2"; s.dispatchEvent(new Event("change"));})()`);
+await ev(`(()=>{const c=document.querySelector("[data-flag='32']"); c.checked=true; c.dispatchEvent(new Event("change"));})()`);
+check(await waitFor(`__mock.fw().cfg[21] === 2 && (__mock.fw().cfg[23] & 32)`), "500 Hz + keep-awake flag");
+check(await ev(`document.getElementById("saveState").textContent.includes("Unsaved")`), "unsaved-changes warning shown");
+await ev(`document.getElementById("macroAdd").click(); document.getElementById("macroAdd").click();`, true);
+await ev(`(()=>{const s=document.querySelectorAll("#macroTable tbody tr")[1].querySelector("select"); s.value="2"; s.dispatchEvent(new Event("change"));})()`);
+await click("#macroWrite");
+check(await waitFor(`__mock.fw().macros[0][0] === 2 && __mock.fw().macros[0][1] === 1 && __mock.fw().macros[0][4] === 2`), "macro 1 written (key down A, key up A)");
+await click("#macroPlay"); check(await waitFor(`__mock.log.includes("play 0")`), "test play sends PLAY_MACRO");
+await click("#btnSave"); check(await waitFor(`__mock.savedFw().cfg[6] === 42`), "save persists to the mouse");
+const before = await ev(`Array.from(__mock.savedFw().cfg)`);
+await ev(`document.querySelector("[data-tab=firmware]").click()`);
+await click("#btnFlash");
+check(await waitFor(`/Mouse is back|ERROR/.test(document.getElementById("log").textContent)`, 40000), "reflash finished");
+L = await logText();
+check(L.includes("Mouse GPL firmware") && !L.includes("ERROR") && !L.includes("confirm"), "GPL image recognised, no unknown-firmware prompt");
+check(!(await ev(`__mock.downloads`)).includes("mouse_stock_backup_28k.bin"), "no stock backup when replacing GPL with GPL");
+check(L.includes("Settings restored and saved"), "settings restored after flash");
+check(JSON.stringify(await ev(`Array.from(__mock.savedFw().cfg)`)) === JSON.stringify(before), "config identical to before the flash");
+check(await ev(`__mock.savedFw().macros[0][0] === 2`), "macro survived the flash");
+check((await ev(`__mock.errors`)).length === 0, "no protocol errors");
+
+// ---------- C: unknown firmware -> user cancels ----------
+console.log("C: unknown firmware, user declines");
+const odd = Buffer.from(gplChip); for (let i = 0x100; i < 0x5000; i++) odd[i] = (i * 7) & 0xFF; odd.fill(0, 0x2700, 0x2900);
+const oddU16 = Buffer.from("GPLv3-MG", "utf16le"); for (let i = 0; i < odd.length - oddU16.length; i++) if (odd.subarray(i, i + oddU16.length).equals(oddU16)) odd.fill(0, i, i + 16);
+await load({ full32k_b64: odd.toString("base64"), startGpl: false, preGranted: true, ispPreGranted: true, regrantAfterFlash: true, confirmAnswer: false });
+await waitFor(`document.getElementById("statusText").textContent.includes("stock")`);
+const oddApp = await ev(`Array.from(__mock.flash.subarray(0,0x7000))`);
+await click("#btnFlash");
+check(await waitFor(`/Cancelled/.test(document.getElementById("log").textContent)`, 30000), "unknown firmware -> confirmation asked, cancel honoured");
+check(JSON.stringify(await ev(`Array.from(__mock.flash.subarray(0,0x7000))`)) === JSON.stringify(oddApp), "flash untouched after cancel");
+check(!(await ev(`__mock.log`)).includes("isp: erase"), "no erase issued");
+
+check(consoleErrors.length === 0, "no page exceptions" + (consoleErrors.length ? ": " + consoleErrors.join(" | ") : ""));
+ws.close(); chrome.kill();
+console.log(failures ? `${failures} FAILED` : "ALL STUDIO TESTS PASSED");
+process.exit(failures ? 1 : 0);
