@@ -93,7 +93,7 @@
   <section id="tab-dpi" class="active">
     <div class="card">
       <h2>DPI stages</h2>
-      <p class="sub">The DPI button steps through the enabled stages. The LED shows the stage colour. CPI is set in steps of 38.</p>
+      <p class="sub">Tap the DPI button to step through the enabled stages, or hold <b>DPI + Forward / Back</b> to step up or down. The LED shows the stage colour. CPI is set in steps of 38.</p>
       <label class="row"><span>Number of stages</span><select id="dpiCount" data-need="gpl"></select></label>
       <table id="dpiTable"><thead><tr><th>Stage</th><th>CPI</th><th></th><th>LED colour</th><th></th></tr></thead><tbody></tbody></table>
     </div>
@@ -177,7 +177,7 @@
       </div>
       <div class="card">
         <h2>Keep-awake</h2>
-        <p class="sub">When idle, moves the pointer a few pixels and straight back so the screen saver or "away" status doesn't kick in.</p>
+        <p class="sub">When idle, moves the pointer a few pixels and straight back so the screen saver or "away" status doesn't kick in. Shortcut on the mouse: press <b>Forward + Back + DPI</b> together (flashes green twice when turned on, red twice when turned off).</p>
         <label class="row"><span>Enabled</span><input type="checkbox" data-flag="32" data-need="gpl"></label>
         <label class="row"><span>After idle (seconds)</span><input type="number" id="kaInterval" min="5" max="3600" data-need="gpl"></label>
         <label class="row"><span>Distance (pixels)</span><input type="number" id="kaDist" min="1" max="50" data-need="gpl"></label>

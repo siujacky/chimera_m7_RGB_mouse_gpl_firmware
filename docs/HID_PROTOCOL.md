@@ -159,7 +159,7 @@ Inputs in order: left, right, middle, back, forward, DPI button, LED button, pro
 | 1 mouse button | mask: 1 left, 2 right, 4 middle, 8 back, 16 forward | – |
 | 2 key | modifier mask (1 Ctrl, 2 Shift, 4 Alt, 8 Win; ×16 for the right-hand ones) | HID keyboard usage |
 | 3 media key | consumer usage, low byte | high byte |
-| 4 DPI | 0 cycle, 1 up, 2 down, 3 sniper (hold), 4 go to stage | stage for 4 |
+| 4 DPI | 0 cycle (tap cycles; hold + Forward/Back steps up/down; Forward + Back + DPI toggles keep-awake), 1 up, 2 down, 3 sniper (hold), 4 go to stage | stage for 4 |
 | 5 macro | slot 0–7 | 0 once, 1 repeat while held, 2 toggle |
 | 6 keep-awake on/off | – | – |
 | 7 cycle polling rate | – | – |

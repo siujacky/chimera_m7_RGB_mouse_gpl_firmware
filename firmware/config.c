@@ -74,9 +74,9 @@ static void ssp_write_byte(uint16_t addr, uint8_t val)
 
 static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     CFG_MAGIC, CFG_VERSION,
-    4u, 1u,                                       /* 4 DPI stages, start at stage 1 (800) */
-    0x0Bu, 0x15u, 0x2Au, 0x3Fu, 0x07u, 0x0Eu, 0x20u, 0x35u, /* ~418, 798, 1596, 2394, ... CPI */
-    0x01u, 0x02u, 0x04u, 0x05u, 0x03u, 0x06u, 0x07u, 0x01u, /* red, green, blue, magenta, ... */
+    NUM_DPI, 3u,                                  /* 8 DPI stages, start at stage 3 (~798 CPI) */
+    0x07u, 0x0Bu, 0x0Eu, 0x15u, 0x20u, 0x2Au, 0x35u, 0x3Fu, /* ~266, 418, 532, 798, 1216, 1596, 2014, 2394 CPI */
+    0x01u, 0x03u, 0x02u, 0x06u, 0x04u, 0x05u, 0x03u, 0x07u, /* red, yellow, green, cyan, blue, magenta, yellow, white */
     0x07u,                                        /* sniper ~266 CPI */
     1u,                                           /* 1000 Hz */
     4u,                                           /* 4 ms eager debounce lockout */
@@ -127,7 +127,7 @@ void config_sanitize(void)
 
     v = g_cfg[CFGO_DPI_COUNT];
     if (v < 1u || v > NUM_DPI) {
-        v = 4u;
+        v = NUM_DPI;
         g_cfg[CFGO_DPI_COUNT] = v;
     }
     if (g_cfg[CFGO_DPI_IDX] >= v) {

@@ -42,9 +42,9 @@ def boot(S):
 def syms_from_map(map_path):
     syms = {}
     for line in open(map_path, encoding="utf-8", errors="replace"):
-        m = re.match(r"^\s*([CDXBI]):\s+([0-9A-Fa-f]{8})\s+(_[A-Za-z0-9_]+)\b", line)
+        m = re.match(r"^\s*(?:[CDXBI]:\s+)?([0-9A-Fa-f]{8})\s+(_[A-Za-z0-9_]+)\b", line)
         if m:
-            syms[m.group(3)] = int(m.group(2), 16) & 0xFFFF
+            syms[m.group(2)] = int(m.group(1), 16) & 0xFFFF
     return syms
 
 
@@ -177,6 +177,51 @@ def main():
     assert v[2] & 1 == 0, f"release after lockout not registered ({v})"
     print(f"[sim] 4 PASS eager debounce: press on first tick, bounce ignored, release after lockout ({v})")
 
+    # 4b. DPI button chords: tap cycles, DPI+Back/Fwd steps down/up, Fwd+Back+DPI toggles keep-awake
+    cfg_a = X("_g_cfg")
+    mb_a  = X("_g_mouse_btns")
+    T6 = ["run"] * 6
+    chord_cmds = boot(S) + [
+        f"break 0x{ms:04x}", "run",
+        # 1) Tap DPI (P6.1: 0x3D down, 0x3F up): stage 3 -> 4
+        "set memory sfr 0xc0 0x3d", *T6, "set memory sfr 0xc0 0x3f", *T6,
+        f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
+        # 2) Hold DPI + tap Back twice (P4.3: 0x84 down, 0x8C up): stage 4 -> 3 -> 2, mouse_btns stays 0
+        "set memory sfr 0xc0 0x3d", *T6,
+        "set memory sfr 0xb0 0x84", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
+        "set memory sfr 0xb0 0x8c", *T6,
+        "set memory sfr 0xb0 0x84", *T6, "set memory sfr 0xb0 0x8c", *T6,
+        f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
+        # 3) Still holding DPI, press Fwd (P7.0: 0xEA down), release DPI early, then release Fwd: stage 2 -> 3, no leaked Fwd click
+        "set memory sfr 0xf8 0xea", *T6,
+        "set memory sfr 0xc0 0x3f", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
+        "set memory sfr 0xf8 0xeb", *T6,
+        f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
+        # 4) Fwd + Back + DPI (staggered: DPI -> Fwd -> Back): toggles keep-awake ON (0x20), stage stays 3
+        "set memory sfr 0xc0 0x3d", *T6,
+        "set memory sfr 0xf8 0xea", "run", "run",
+        "set memory sfr 0xb0 0x84", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
+        "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", "set memory sfr 0xc0 0x3f", *T6,
+        f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
+        f"dump xram 0x{cfg_a + 23:04x} 0x{cfg_a + 23:04x}",
+        # 5) Fwd + Back + DPI again (Fwd+Back first, then DPI): toggles keep-awake OFF (0x00), stage stays 3
+        "set memory sfr 0xf8 0xea", "set memory sfr 0xb0 0x84", "run", "run",
+        "set memory sfr 0xc0 0x3d", *T6,
+        "set memory sfr 0xc0 0x3f", "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", *T6,
+        f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
+        f"dump xram 0x{cfg_a + 23:04x} 0x{cfg_a + 23:04x}",
+        # 6) Press Fwd alone without DPI -> normal mouse button 0x10 works
+        "set memory sfr 0xf8 0xea", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
+    ]
+    out = run(simhex, chord_cmds)
+    stages = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 3:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    flags  = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 23:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    mbtns  = [int(x, 16) for x in re.findall(rf"0x(?:00)?{mb_a:02x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    assert stages == [4, 2, 3, 3, 3], f"DPI chord stages wrong: {stages}\n" + out[-1200:]
+    assert (flags[0] & 0x20) == 0x20 and (flags[1] & 0x20) == 0x00, f"keep-awake chord toggle wrong: {flags}"
+    assert mbtns == [0, 0, 0, 0x10], f"side button suppression/normal press wrong: {mbtns}\n" + out[-800:]
+    print("[sim] 4b PASS DPI chords: tap=4, DPI+Back x2=2, DPI+Fwd=3, Fwd+Back+DPI toggles keep-awake (no leaked clicks)")
+
     # 5. wheel ------------------------------------------------------------------------
     lw = X("_g_live_wheel")
     # state = B<<1 | A with A = P5.3 (0x08), B = P5.4 (0x10); +1 (scroll up) is 3 -> 2 -> 0 -> 1 -> 3.
@@ -224,11 +269,11 @@ def main():
     d = xdumps(out, rs, 33)
     assert len(d) == len(reqs), out[-1500:]
     assert d[0][1] == 0x01 and d[0][2] == 0 and d[0][3:5] == [ord('M'), ord('G')], f"GET_INFO {d[0][:8]}"
-    assert d[1][3:5] == [0, 24] and d[1][5:13] == [0x4D, 0x02, 0x04, 0x01, 0x0B, 0x15, 0x2A, 0x3F], f"GET_CONFIG {d[1][:16]}"
+    assert d[1][3:5] == [0, 24] and d[1][5:13] == [0x4D, 0x02, 0x08, 0x03, 0x07, 0x0B, 0x0E, 0x15], f"GET_CONFIG {d[1][:16]}"
     assert d[2][2] == 0, "SET_CONFIG rejected"
-    assert d[3][5:7] == [0x0B, 0x15], f"invalid CPI values were not sanitised: {d[3][:10]}"
+    assert d[3][5:7] == [0x07, 0x0B], f"invalid CPI values were not sanitised: {d[3][:10]}"
     assert d[4][2] == 0 and d[5][2] == 0, "macro write / play failed"
-    print("[sim] 6 PASS vendor: GET_INFO 'MG', defaults (4 stages, 800 CPI start), invalid CPI clamped, macro accepted")
+    print("[sim] 6 PASS vendor: GET_INFO 'MG', defaults (8 stages, 800 CPI start), invalid CPI clamped, macro accepted")
 
     # 6b. macro playback: key A pressed then released
     out = run(simhex, pre + vend(reqs[4:5]) + vend(reqs[5:6], settle=2) + [f"dump xram 0x{X('_g_m_keys'):04x} 0x{X('_g_m_keys') + 5:04x}",

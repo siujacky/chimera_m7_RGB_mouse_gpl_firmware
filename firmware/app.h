@@ -12,6 +12,7 @@
 extern __data  uint8_t  g_btn_raw;
 extern __xdata uint8_t  g_btn_stable;
 extern __data  uint8_t  g_sniper;
+extern __bit            g_dpi_shift;
 extern __data  uint8_t  g_sensor_hold_ms;
 extern __data  uint8_t  g_mouse_btns;
 extern __xdata uint8_t  g_kbd_rep[9];

@@ -258,7 +258,7 @@ static void render_base(void)
         put_all(255u);
         return;
     }
-    if (g_sniper || s_ind_ticks) {             /* DPI / sniper indication, also when LEDs are off */
+    if (g_sniper || g_dpi_shift || s_ind_ticks) { /* DPI / sniper indication, also when LEDs are off */
         dpi_color();
         put_all(255u);
         return;

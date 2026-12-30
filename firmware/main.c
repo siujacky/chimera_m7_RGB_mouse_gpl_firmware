@@ -508,13 +508,67 @@ static void macro_tick_1ms(void)
 
 /* ---------------------------------------------------------- button actions ---- */
 
-static void on_button_edge(uint8_t i, uint8_t down)
+#define BTN_IDX_BACK  3u
+#define BTN_IDX_FWD   4u
+#define BTN_MASK_BACK (1u << BTN_IDX_BACK)
+#define BTN_MASK_FWD  (1u << BTN_IDX_FWD)
+#define BTN_MASK_SIDE (BTN_MASK_BACK | BTN_MASK_FWD)
+
+__bit g_dpi_shift;                      /* a DPI-cycle button is currently held */
+static __bit s_dpi_chorded;             /* DPI hold was used for a chord (skip cycle on release) */
+static __bit s_ka_chorded;              /* Fwd+Back+DPI keep-awake toggle fired during this chord */
+static __data uint8_t s_btn_suppressed; /* side buttons consumed by chord until released */
+static __data uint8_t s_dpi_pend_dir;   /* pending side-button DPI step: 0 none, 1 up, 2 down */
+
+static uint8_t any_dpi_cycle_held(void)
+{
+    uint8_t i, m = 1u, st = g_btn_stable;
+    const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
+    for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1), a += 3u) {
+        if ((st & m) && a[0] == ACT_DPI && a[1] == DPI_OP_CYCLE) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
+static void toggle_keepawake(void)
+{
+    g_cfg[CFGO_FLAGS] ^= CFG_KA_ENABLE;
+    g_led_btn_changed = 1u;
+    led_flash((g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE) ? 2u : 1u, 2u);
+}
+
+static void on_button_edge(uint8_t i, uint8_t down, __bit now_shift)
 {
     const __xdata uint8_t *a = CFG_ACTION(i);
     uint8_t t = a[0];
+    uint8_t mask = (uint8_t)(1u << i);
 
     if (down) {
         led_on_press();
+    }
+    if (!down && (s_btn_suppressed & mask)) {
+        s_btn_suppressed &= (uint8_t)~mask;
+        if (!s_ka_chorded) {
+            if (i == BTN_IDX_FWD && s_dpi_pend_dir == 1u) {
+                s_dpi_pend_dir = 0u;
+                dpi_op(DPI_OP_UP, 0u);
+            } else if (i == BTN_IDX_BACK && s_dpi_pend_dir == 2u) {
+                s_dpi_pend_dir = 0u;
+                dpi_op(DPI_OP_DOWN, 0u);
+            }
+        }
+        return;
+    }
+    if (down && now_shift && (i == BTN_IDX_FWD || i == BTN_IDX_BACK) &&
+        !(t == ACT_DPI && a[1] == DPI_OP_CYCLE)) {
+        s_dpi_chorded = 1;
+        s_btn_suppressed |= mask;
+        if (!s_ka_chorded) {
+            s_dpi_pend_dir = (i == BTN_IDX_FWD) ? 1u : 2u;
+        }
+        return;
     }
     if (t == ACT_LED) {
         led_button(a[1], a[2], down);
@@ -522,6 +576,10 @@ static void on_button_edge(uint8_t i, uint8_t down)
         if (a[1] == DPI_OP_SNIPER) {
             g_sniper = down;
             app_apply_dpi();
+        } else if (a[1] == DPI_OP_CYCLE) {
+            if (!down && !now_shift && !s_dpi_chorded) {
+                dpi_op(DPI_OP_CYCLE, 0u);
+            }
         } else if (down) {
             dpi_op(a[1], a[2]);
         }
@@ -540,9 +598,7 @@ static void on_button_edge(uint8_t i, uint8_t down)
         }
     } else if (t == ACT_KEEPAWAKE) {
         if (down) {
-            g_cfg[CFGO_FLAGS] ^= CFG_KA_ENABLE;
-            g_led_btn_changed = 1u;
-            led_flash((g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE) ? 2u : 1u, 2u);
+            toggle_keepawake();
         }
     } else if (t == ACT_POLL) {
         if (down) {
@@ -552,6 +608,46 @@ static void on_button_edge(uint8_t i, uint8_t down)
             g_led_btn_changed = 1u;
             led_flash(4u, (d == 1u) ? 4u : (d == 2u) ? 3u : (d == 4u) ? 2u : 1u);
         }
+    }
+}
+
+static void handle_buttons_1ms(uint8_t chg)
+{
+    uint8_t i, m;
+    __bit was_shift = g_dpi_shift;
+    __bit now_shift = any_dpi_cycle_held() ? 1 : 0;
+
+    if (now_shift && !was_shift) {
+        g_dpi_shift = 1;
+        s_dpi_chorded = 0;
+        s_ka_chorded = 0;
+        s_dpi_pend_dir = 0u;
+        led_show_dpi();
+    }
+    if (now_shift && !s_ka_chorded && (g_btn_stable & BTN_MASK_SIDE) == BTN_MASK_SIDE) {
+        s_ka_chorded = 1;
+        s_dpi_chorded = 1;
+        s_dpi_pend_dir = 0u;
+        s_btn_suppressed |= BTN_MASK_SIDE;
+        if (s_m_trigger == BTN_IDX_BACK || s_m_trigger == BTN_IDX_FWD) {
+            macro_stop();
+        }
+        toggle_keepawake();
+    }
+    for (i = 0u, m = 1u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1)) {
+        if (chg & m) {
+            on_button_edge(i, (g_btn_stable & m) ? 1u : 0u, now_shift);
+        }
+    }
+    if (!(g_btn_stable & BTN_MASK_SIDE)) {
+        s_ka_chorded = 0;
+    }
+    if (!now_shift && was_shift) {
+        if (s_dpi_pend_dir && !s_ka_chorded) {
+            dpi_op((s_dpi_pend_dir == 1u) ? DPI_OP_UP : DPI_OP_DOWN, 0u);
+        }
+        s_dpi_pend_dir = 0u;
+        g_dpi_shift = 0;
     }
 }
 
@@ -596,7 +692,7 @@ static void add_motion(int16_t dx, int16_t dy)
 static uint8_t compute_mouse_buttons(void)
 {
     uint8_t i, m = 1u, out = g_m_btn;
-    uint8_t st = g_btn_stable;
+    uint8_t st = (uint8_t)(g_btn_stable & (uint8_t)~s_btn_suppressed);
     const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
     for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1), a += 3u) {
         if ((st & m) && a[0] == ACT_MOUSE) {
@@ -611,7 +707,7 @@ static uint8_t compute_mouse_buttons(void)
 static void build_kbd_and_consumer(void)
 {
     uint8_t i, m = 1u, n = 0u, k;
-    uint8_t st = g_btn_stable;
+    uint8_t st = (uint8_t)(g_btn_stable & (uint8_t)~s_btn_suppressed);
     uint8_t mods = g_m_mods;
     uint16_t cons = g_m_consumer;
     const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
@@ -757,6 +853,11 @@ static void reset_report_state(void)
     s_acc_x = 0;
     s_acc_y = 0;
     s_m_btn_unsent = 0;
+    g_dpi_shift = 0;
+    s_dpi_chorded = 0;
+    s_ka_chorded = 0;
+    s_btn_suppressed = 0u;
+    s_dpi_pend_dir = 0u;
 }
 
 /* ------------------------------------------------------- first-boot marker ---- */
@@ -834,7 +935,7 @@ void main(void)
 {
     __xdata int16_t dx, dy;
     uint16_t tick_t0;
-    uint8_t chg, i, m, activity;
+    uint8_t chg, activity;
 
     /* Clock, GPIO, and held-button recovery already ran in early_boot_init() (page 0) */
     s_m_slot = 0xFFu;
@@ -895,10 +996,8 @@ void main(void)
 
         chg = scan_buttons_1ms();
         activity = chg ? 1u : 0u;
-        for (i = 0u, m = 1u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1)) {
-            if (chg & m) {
-                on_button_edge(i, (g_btn_stable & m) ? 1u : 0u);
-            }
+        if (chg) {
+            handle_buttons_1ms(chg);
         }
 
         if (g_sensor_hold_ms) {
