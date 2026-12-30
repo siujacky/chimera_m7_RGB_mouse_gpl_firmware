@@ -7,8 +7,8 @@ from scratch in C for SDCC. The factory firmware was only read to learn the boar
 
 ## Flash it from the browser (no tools to install)
 
-1. Download **[mouse_gpl_studio.html](https://github.com/siujacky/chimera_m7_RGB_mouse_gpl_firmware/releases/latest/download/mouse_gpl_studio.html)**
-   from the latest release. It is one file with the firmware built in; it works offline.
+1. Download **mouse_gpl_studio.html** from the [newest release](https://github.com/siujacky/chimera_m7_RGB_mouse_gpl_firmware/releases)
+   (under Assets). It is one file with the firmware built in; it works offline.
 2. Open it in Chrome, Edge or another Chromium browser on a desktop computer (Firefox and Safari
    have no WebHID). Linux only: install [udev/63-sinowealth-mouse.rules](udev/63-sinowealth-mouse.rules)
    first, then replug the mouse.
