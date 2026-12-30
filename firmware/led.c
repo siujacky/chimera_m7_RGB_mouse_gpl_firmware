@@ -48,6 +48,10 @@ __xdata uint8_t g_led_fb[LED_ROWS][8];
 __xdata uint8_t g_led_test;
 __xdata uint8_t g_led_btn_changed;
 static __data uint8_t s_row;
+/* per-LED overrides set by the host (see led_override) */
+static __xdata uint8_t s_ov_style[NUM_LEDS];
+static __xdata uint8_t s_ov_rgb[NUM_LEDS][3];
+static __xdata uint8_t s_ov_phase;         /* +1 every 10 ms */
 
 /* ------------------------------------------------------------ interrupt ---- */
 /* No function calls in here: ISRs must not share code with the main loop (SDCC overlays). */
@@ -100,6 +104,9 @@ void led_init(void)
     PWM4PERDL = 0x84u;
     PWM40CON = 0xC3u;
     s_row = 0u;
+    for (i = 0u; i < NUM_LEDS; i++) {
+        s_ov_style[i] = 0u;
+    }
     IEN1 |= IEN1_EPWM4;
 }
 
@@ -213,7 +220,7 @@ static void render_test(void)
     }
 }
 
-static void render(void)
+static void render_base(void)
 {
     uint8_t i, p8, mode = g_cfg[CFGO_LED_MODE];
     uint8_t off = (g_cfg[CFGO_FLAGS] & CFG_LED_OFF) || mode == LED_MODE_OFF;
@@ -269,6 +276,46 @@ static void render(void)
         wheel((uint8_t)(s_phase >> 9)); put_all(triangle(p8)); break;
     default:
         color3(0u); put_all(0u); break;
+    }
+}
+
+/* ---- per-LED overrides (vendor command): host-controlled lights on top of the effect ---- */
+
+uint8_t led_override(uint8_t mask, uint8_t r, uint8_t g, uint8_t b, uint8_t style)
+{
+    uint8_t i, active = 0u;
+    if (style > LED_OV_BREATHE) { style = LED_OV_STEADY; }
+    for (i = 0u; i < NUM_LEDS; i++) {
+        if (mask & (uint8_t)(1u << i)) {
+            s_ov_style[i]  = style;
+            s_ov_rgb[i][0] = r;
+            s_ov_rgb[i][1] = g;
+            s_ov_rgb[i][2] = b;
+        }
+        if (s_ov_style[i]) { active |= (uint8_t)(1u << i); }
+    }
+    return active;
+}
+
+/* Overridden LEDs ignore the effect, "lights off" and the global brightness: the host picks
+ * the colour, and a notification must stay visible. */
+static void render(void)
+{
+    uint8_t i, st, level;
+    render_base();
+    if (g_led_test) { return; }
+    for (i = 0u; i < NUM_LEDS; i++) {
+        st = s_ov_style[i];
+        if (!st) { continue; }
+        level = 255u;
+        if (st == LED_OV_BLINK)        { level = (s_ov_phase & 0x20u) ? 0u : 255u; }   /* 320 ms on / off */
+        else if (st == LED_OV_BREATHE) { level = triangle(s_ov_phase); }                /* 2.6 s */
+        s_r = scale8(s_ov_rgb[i][0], level);
+        s_g = scale8(s_ov_rgb[i][1], level);
+        s_b = scale8(s_ov_rgb[i][2], level);
+        g_led_fb[0][i] = scale8(s_r, s_r);
+        g_led_fb[1][i] = scale8(s_g, s_g);
+        g_led_fb[2][i] = scale8(s_b, s_b);
     }
 }
 
@@ -328,6 +375,7 @@ void led_tick_1ms(void)
     }
     s_frame_ms = 0u;
     s_phase += (uint16_t)g_cfg[CFGO_LED_SPEED] * 24u;
+    s_ov_phase++;
     if (s_ind_ticks) { s_ind_ticks--; }
     if (s_react) {
         uint8_t d = (uint8_t)(g_cfg[CFGO_LED_SPEED] + 2u);

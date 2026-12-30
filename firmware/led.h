@@ -26,6 +26,7 @@ void led_tick_1ms(void);
 void led_flash(uint8_t color, uint8_t times);   /* color: 3-bit 1 R, 2 G, 4 B */
 void led_show_dpi(void);                        /* brief indication after a DPI change */
 void led_on_press(void);                        /* for the reactive effect */
+uint8_t led_override(uint8_t mask, uint8_t r, uint8_t g, uint8_t b, uint8_t style); /* -> active mask */
 void led_button(uint8_t op, uint8_t arg, uint8_t down);
 
 #endif /* MOUSE_LED_H */

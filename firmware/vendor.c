@@ -211,6 +211,10 @@ void vendor_process(void)
         g_live_wheel = 0;
         break;
 
+    case VCMD_LED_OVERRIDE:
+        r[0] = led_override(a1, a2, a3, a4, a5);
+        break;
+
     case VCMD_LED_TEST:
         g_led_test = a1;
         r[0] = a1;

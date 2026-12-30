@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 2u
+#define FW_VER_MINOR 3u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -47,6 +47,14 @@
 #define VCMD_PLAY_MACRO    0x0Du /* [slot]                                                          */
 #define VCMD_LED_TEST      0x0Fu /* [pattern] 0 = back to effects; 1..3 = all LEDs row 0/1/2 only;
                                     0x10+n = LED n white; 0x20 = all rows all LEDs full */
+#define VCMD_LED_OVERRIDE 0x10u /* [mask, r, g, b, style] -> active mask. Gives the LEDs in mask (bit 0 = LED 1
+                                   .. bit 6 = LED 7) their own colour on top of the running effect, e.g. as
+                                   notification lights. style: LED_OV_*. mask 0 only reads the active mask.
+                                   Not saved: overrides are gone after unplugging. */
+#define LED_OV_CLEAR   0u /* back to the effect */
+#define LED_OV_STEADY  1u
+#define LED_OV_BLINK   2u
+#define LED_OV_BREATHE 3u
 #define VCMD_SENSOR_TIMING 0x0Eu /* [set, srad] -> srad. set=1: t_SRAD = srad delay units (1..255),
                                     also stored in config byte CFGO_SNS_SRAD (0 = default)          */
 

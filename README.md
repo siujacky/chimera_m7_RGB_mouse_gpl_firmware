@@ -110,6 +110,38 @@ host/mouse_gpl_ctl.py save
 host/mouse_gpl_ctl.py sensor dump
 ```
 
+## Notification lights (single LEDs over HID)
+
+Each of the 7 LEDs can be given its own colour from the PC, on top of the running effect, for
+example LED 1 red for new mail and LED 2 blinking blue for a new message. An overridden LED
+ignores the effect, "lights off" and the brightness setting until it is cleared or the mouse is
+unplugged (overrides are not saved).
+
+```sh
+host/mouse_gpl_ctl.py led set 1 ff0000             # LED 1 red, steady
+host/mouse_gpl_ctl.py led set 2 0000ff blink       # LED 2 blue, blinking (or: breathe)
+host/mouse_gpl_ctl.py led set 3,4 00ff00           # several LEDs at once, or "all"
+host/mouse_gpl_ctl.py led clear 1                  # LED 1 back to the effect
+host/mouse_gpl_ctl.py led clear                    # all back
+host/mouse_gpl_ctl.py led status
+```
+
+`led test 1` .. `led test 7` lights one LED at a time, to see which number is where on the mouse.
+The web page has the same controls on the Lighting tab.
+
+From your own program, send a 33-byte HID feature report with ID 8 to the vendor interface:
+
+| Byte | Value |
+|---|---|
+| 0 | `0x08` (report ID) |
+| 1 | `0x10` (LED override command) |
+| 2 | LED mask: bit 0 = LED 1 … bit 6 = LED 7 (`0x7F` = all, `0` = only read the state) |
+| 3, 4, 5 | red, green, blue (0–255) |
+| 6 | style: 0 = clear, 1 = steady, 2 = blink, 3 = breathe |
+
+Then read feature report 8 back: byte 1 repeats the command, byte 2 is the status (0 = done,
+1 = busy, read again; 2 = rejected) and byte 3 is the mask of LEDs that are overridden now.
+
 ## Layout
 
 | Path | Purpose |

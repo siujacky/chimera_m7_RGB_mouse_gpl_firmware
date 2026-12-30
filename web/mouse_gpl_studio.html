@@ -150,6 +150,12 @@
         <p class="sub">Test patterns, to check the LEDs and their colours. They are not saved; "Back to effect" ends the test.</p>
         <div id="ledTests" style="display:flex;flex-wrap:wrap;gap:6px"></div>
       </div>
+      <div class="card">
+        <h2>Single LEDs (notification lights)</h2>
+        <p class="sub">Give single LEDs their own colour on top of the effect. A program on the PC can do the same over HID (for example LED 1 red for new mail): see "Notification lights" in the README. Not saved: they go out when the mouse is unplugged.</p>
+        <table id="ovTable"><thead><tr><th>LED</th><th>Colour</th><th>Style</th><th></th></tr></thead><tbody></tbody></table>
+        <div style="margin-top:8px"><button class="btn" id="ovClearAll" data-need="gpl">Clear all</button></div>
+      </div>
     </div>
   </section>
 
@@ -261,7 +267,7 @@ const KNOWN_BOOTLOADER_SHA256 = "6f95a04a21d2a5265d07a47c6e4e2bffd688f538281a9d8
 const KNOWN_STOCK_FW_SHA256 = "055add2f15228c3f3bbe34a0d414832934e3ce0067aeed6232b1342254699639";
 const FW_SIZE = 0x7000, FULL_SIZE = 0x8000, PAGE = 0x800;
 const CMD = { INFO: 1, GET_CFG: 2, SET_CFG: 3, SAVE: 4, DEFAULTS: 5, RELOAD: 6, MACRO_READ: 7, MACRO_WRITE: 8,
-              SNS_READ: 9, SNS_WRITE: 10, LIVE: 12, PLAY: 13, LED_TEST: 15 };
+              SNS_READ: 9, SNS_WRITE: 10, LIVE: 12, PLAY: 13, LED_TEST: 15, LED_OVERRIDE: 16 };
 const O = { COUNT: 2, IDX: 3, DPI: 4, COLOR: 12, SNIPER: 20, POLL: 21, DEBOUNCE: 22, FLAGS: 23, KA_INT: 24, KA_DIST: 26, LED_BRIGHT: 27, BUTTONS: 28,
             LED_MODE: 53, LED_SPEED: 54, LED_RGB: 55 };
 const FLAG_LED_OFF = 16;
@@ -433,6 +439,8 @@ async function attach(d) {
   for (let s = 0; s < 8; s++) macros.push(await readMacro(s));
   loadMacroSteps();
   setDirty(!!(info[5] & 2));
+  try { ovActive = (await vreq(CMD.LED_OVERRIDE, [0]))[0]; } catch (e) { ovActive = 0; }   /* older firmware: no overrides */
+  renderOverrides();
   const sensor = (info[5] & 1) ? `sensor ${hex2(info[4])} OK` : "sensor NOT detected";
   setStatus(`Mouse GPL v${info[2]}.${info[3]}, ${sensor}`, (info[5] & 1) ? "ok" : "warn");
   renderAll();
@@ -881,6 +889,29 @@ $("ledBright").onchange = e => setCfg(O.LED_BRIGHT, [+e.target.value]);
 $("ledSpeed").oninput = e => $("ledSpeedVal").textContent = e.target.value;
 $("ledSpeed").onchange = e => setCfg(O.LED_SPEED, [+e.target.value]);
 $("ledColor").onchange = e => { const v = parseInt(e.target.value.slice(1), 16); setCfg(O.LED_RGB, [v >> 16, (v >> 8) & 0xFF, v & 0xFF]); };
+let ovActive = 0;
+const OV_DEFAULTS = ["#ff0000", "#0000ff", "#00ff00", "#ffff00", "#ff00ff", "#00ffff", "#ffffff"];
+async function ledOverride(mask, hex, style) {
+  try {
+    const v = parseInt(hex.slice(1), 16);
+    ovActive = (await vreq(CMD.LED_OVERRIDE, [mask, v >> 16, (v >> 8) & 0xFF, v & 0xFF, style]))[0];
+    renderOverrides();
+  } catch (e) { setStatus("Error: " + e.message, "bad"); }
+}
+function renderOverrides() {
+  document.querySelectorAll("#ovTable tbody tr").forEach((tr, i) => tr.querySelector(".ovState").textContent = (ovActive >> i & 1) ? "on" : "");
+}
+for (let i = 0; i < 7; i++) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>LED ${i + 1} <span class="ovState mono" style="color:var(--muted)"></span></td><td><input type="color" value="${OV_DEFAULTS[i]}" data-need="gpl"></td><td><select data-need="gpl"></select></td>
+    <td><button class="btn" data-need="gpl">Set</button> <button class="btn" data-need="gpl">Clear</button></td>`;
+  const col = tr.querySelector("input"), sel = opt(tr.querySelector("select"), [["Steady", 1], ["Blink", 2], ["Breathe", 3]], 1);
+  const [bSet, bClr] = tr.querySelectorAll("button");
+  bSet.onclick = () => ledOverride(1 << i, col.value, +sel.value);
+  bClr.onclick = () => ledOverride(1 << i, "#000000", 0);
+  $("ovTable").tBodies[0].appendChild(tr);
+}
+$("ovClearAll").onclick = () => ledOverride(0x7F, "#000000", 0);
 for (const [name, pat] of LED_TESTS) {
   const b = document.createElement("button");
   b.className = "btn"; b.textContent = name; b.dataset.need = "gpl"; b.dataset.ledTest = pat;

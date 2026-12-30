@@ -75,8 +75,9 @@ check((await ev(`__mock.downloads`)).includes("mouse_stock_backup_28k.bin"), "st
 check(await mockFlashMatches(), "chip now holds exactly the built-in GPL image");
 check(JSON.stringify(await ev(`__mock.vec`)) === JSON.stringify([image[1], image[2]]), "reset vector copy written to 0x6FFC/D during the write");
 check((await ev(`__mock.flash.subarray(0x7000).every((b,i)=>true) && __mock.errors`)).length === 0, "bootloader never written, protocol errors: none");
+await waitFor(`!flashing`);
 await click("#btnConnect");
-check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.2")`), "reconnect shows Mouse GPL v1.2: " + await ev(`document.getElementById("statusText").textContent`));
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.3")`), "reconnect shows Mouse GPL v1.3: " + await ev(`document.getElementById("statusText").textContent`));
 check(!(await ev(`document.querySelector('[data-tab=dpi]').disabled`)), "config tabs enabled");
 
 
@@ -115,6 +116,11 @@ await ev(`(()=>{const s=document.querySelectorAll("#btnTable tbody tr")[7].query
 check(await waitFor(`__mock.fw().cfg[28+21] === 8 && __mock.fw().cfg[28+22] === 1`), "profile button -> lighting on/off");
 await ev(`document.querySelector("[data-led-test='18']").click()`, true);
 check(await waitFor(`__mock.log.includes("ledtest 18")`), "LED check button sends LED_TEST for LED 3");
+await ev(`(()=>{const tr=document.querySelectorAll("#ovTable tbody tr")[1]; tr.querySelector("select").value="2"; tr.querySelectorAll("button")[0].click();})()`, true);
+check(await waitFor(`JSON.stringify(__mock.ov[1]) === "[2,0,0,255]" && __mock.ov[0] === null`), "LED 2 override: blue, blinking; LED 1 untouched");
+check(await waitFor(`document.querySelectorAll("#ovTable .ovState")[1].textContent === "on"`), "override shown as on");
+await click("#ovClearAll");
+check(await waitFor(`__mock.ov.every(o => o === null) && document.querySelectorAll("#ovTable .ovState")[1].textContent === ""`), "clear all removes the overrides");
 await click("#btnSave"); check(await waitFor(`__mock.savedFw().cfg[6] === 42`), "save persists to the mouse");
 const before = await ev(`Array.from(__mock.savedFw().cfg)`);
 await ev(`document.querySelector("[data-tab=firmware]").click()`);

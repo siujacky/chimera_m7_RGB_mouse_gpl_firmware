@@ -21,7 +21,12 @@ over hidraw. No dependencies beyond the Python standard library. Linux only.
   mouse_gpl_ctl.py led mode NAME                dpi breathe spectrum wave custom custom-breathe
                                                 reactive comet spectrum-breathe off
   mouse_gpl_ctl.py led brightness 0..100 | led speed 1..10 | led color RRGGBB
-  mouse_gpl_ctl.py led test rows|red|green|blue|N|all|off   (hardware check patterns)
+  mouse_gpl_ctl.py led test rows|red|green|blue|N|all|off   (hardware check patterns, N = 1..7)
+  mouse_gpl_ctl.py led set LEDS RRGGBB [steady|blink|breathe]   notification light on single LEDs
+                                                LEDS = 1..7, a list like 1,3 or "all"; stays on top
+                                                of the effect until cleared or unplugged
+  mouse_gpl_ctl.py led clear [LEDS]             back to the effect (default: all)
+  mouse_gpl_ctl.py led status                   which LEDs are overridden
   mouse_gpl_ctl.py save | defaults [--save] | reload | isp
   mouse_gpl_ctl.py sensor read REG [N] | sensor write REG VAL | sensor dump
   mouse_gpl_ctl.py sensor burst WREG WVAL RREG N [--no-write] [--raw]
@@ -228,6 +233,18 @@ def parse_action(spec):
     raise SystemExit(f"unknown action '{spec}'")
 
 
+def led_mask(spec):
+    if spec == "all":
+        return 0x7F
+    mask = 0
+    for t in spec.split(","):
+        n = int(t)
+        if not 1 <= n <= 7:
+            raise SystemExit("LED numbers are 1..7")
+        mask |= 1 << (n - 1)
+    return mask
+
+
 def parse_macro(text):
     steps = []
     for item in [s.strip() for s in text.split(",") if s.strip()]:
@@ -383,8 +400,17 @@ def main(argv):
                     time.sleep(2)
                 pat = 0
             elif pat is None:
-                pat = 0x10 + int(t)
+                pat = 0x10 + int(t) - 1
             m.request(0x0F, [pat])
+        elif argv[1] == "set":
+            v = int(argv[3].lstrip("#"), 16)
+            style = ["clear", "steady", "blink", "breathe"].index(argv[4]) if len(argv) > 4 else 1
+            m.request(0x10, [led_mask(argv[2]), v >> 16, (v >> 8) & 0xFF, v & 0xFF, style])
+        elif argv[1] == "clear":
+            m.request(0x10, [led_mask(argv[2] if len(argv) > 2 else "all"), 0, 0, 0, 0])
+        elif argv[1] == "status":
+            act = m.request(0x10, [0])[0]
+            print("overridden LEDs:", " ".join(str(i + 1) for i in range(7) if act >> i & 1) or "none")
     elif cmd == "macro":
         slot = int(argv[2])
         if argv[1] == "show":
