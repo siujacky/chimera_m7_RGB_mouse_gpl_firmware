@@ -147,7 +147,6 @@ tables and examples are in [docs/HID_PROTOCOL.md](docs/HID_PROTOCOL.md), and
 | `firmware/protocol.h` | protocol and config layout shared with the host tool |
 | `docs/HID_PROTOCOL.md` | the HID protocol for your own programs: commands, settings layout, single-LED control |
 | `docs/HARDWARE.md` | pin map, LED matrix, PWM and USB controller notes |
-| `host/mouse_gpl_ctl.py` | command-line tool |
 | `host/led_notify_example.py` | small standalone example: light one LED over HID |
 | `tools/make_image.py` | builds and checks the 28 KiB ISP image and the simulator image |
 | `tools/sim_verify.py` | pre-flash verification suite |
