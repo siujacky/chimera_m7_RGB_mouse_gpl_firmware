@@ -3,7 +3,7 @@
 
 SDCC     ?= sdcc
 PYTHON   ?= python3
-SINOWISP ?= /home/jackysiu/Work/chimera_km7/bin/sinowisp
+SINOWISP ?= sinowisp
 
 BUILD    := build
 FW_SRCS  := firmware/main.c firmware/usb.c firmware/sensor.c firmware/config.c firmware/vendor.c firmware/led.c
@@ -13,7 +13,10 @@ FW_OBJS  := $(patsubst firmware/%.c,$(BUILD)/%.rel,$(FW_SRCS))
 SDCC_FLAGS := -mmcs51 --model-small --std-c11 --opt-code-size \
               --code-size 0x6000 --xram-loc 0x0000 --xram-size 0x0800 --iram-size 256
 
-FACTORY_FULL := ../factory/factory_full_32k.bin
+# Your own 32 KiB dump of the mouse (never distributed here). Its bootloader part is used by the
+# simulator and the page tests; its first 28 KiB is what restore-stock flashes.
+FACTORY_FULL ?= ../factory/factory_full_32k.bin
+FACTORY_FW   ?= ../factory/factory_firmware_28k.bin
 BOOTLOADER   := $(BUILD)/bootloader_local.bin
 OUT          := $(BUILD)/mouse_gpl
 ISP_ARGS     := --platform sh68f881 --vendor_id 0x3402 --product_id 0x0200 --isp_iface_num 1 --isp_report_id 5
@@ -53,7 +56,7 @@ flash: check
 	$(SINOWISP) write $(ISP_ARGS) $(OUT)_isp.bin
 
 restore-stock:
-	$(SINOWISP) write $(ISP_ARGS) ../factory/factory_firmware_28k.bin
+	$(SINOWISP) write $(ISP_ARGS) $(FACTORY_FW)
 
 clean:
 	rm -rf $(BUILD)

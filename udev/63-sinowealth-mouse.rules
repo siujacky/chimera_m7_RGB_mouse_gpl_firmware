@@ -1,0 +1,10 @@
+# Lets the logged-in desktop user (and so Chrome/WebHID, sinowisp, mouse_gpl_ctl.py) open the
+# SINO WEALTH Wired Gaming Mouse (3402:0200) and its ISP bootloader (0603:1020 / 0603:1021).
+# Install: sudo cp 63-sinowealth-mouse.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+#          then unplug and replug the mouse.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3402", ATTRS{idProduct}=="0200", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3402", ATTR{idProduct}=="0200", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0603", ATTRS{idProduct}=="1020", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0603", ATTR{idProduct}=="1020", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0603", ATTRS{idProduct}=="1021", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0603", ATTR{idProduct}=="1021", MODE="0660", TAG+="uaccess"

@@ -1,8 +1,29 @@
-# Mouse GPL firmware: SINO WEALTH Wired Gaming Mouse (USB 3402:0200)
+# Mouse GPL firmware: iBUYPOWER Chimera M7 RGB mouse (USB 3402:0200)
 
-Open-source GPLv3 firmware for the "SINO WEALTH Wired Gaming Mouse" (Sino Wealth SH68F90x-family
-8051 MCU, PixArt PAW3212-class sensor), written from scratch in C for SDCC. The factory firmware
-was only read to learn the board's wiring (see `../analysis/HARDWARE.md`); none of its code is used.
+Open-source GPLv3 firmware for the iBUYPOWER Chimera M7 RGB mouse, which enumerates as "SINO WEALTH
+Wired Gaming Mouse" (Sino Wealth SH68F90x-family 8051 MCU, PixArt PAW3212-class sensor), written
+from scratch in C for SDCC. The factory firmware was only read to learn the board's wiring (see
+[docs/HARDWARE.md](docs/HARDWARE.md)); none of its code is used or distributed here.
+
+## Flash it from the browser (no tools to install)
+
+1. Download **[mouse_gpl_studio.html](https://github.com/siujacky/chimera_m7_RGB_mouse_gpl_firmware/releases/latest/download/mouse_gpl_studio.html)**
+   from the latest release. It is one file with the firmware built in; it works offline.
+2. Open it in Chrome, Edge or another Chromium browser on a desktop computer (Firefox and Safari
+   have no WebHID). Linux only: install [udev/63-sinowealth-mouse.rules](udev/63-sinowealth-mouse.rules)
+   first, then replug the mouse.
+3. Click **Connect mouse**, pick the mouse, open the **Firmware** tab and click **Flash firmware**. When the
+   browser asks a second time, pick the bootloader device (`0603:1020`).
+4. Keep the file `mouse_stock_backup_28k.bin` the page saves: flashing it from the same page puts
+   the stock firmware back.
+
+Check first that your mouse shows up as USB `3402:0200`. The page reads the chip before writing
+and asks before going on if the bootloader or the firmware is not one it knows. The bootloader is
+never written, so a failed flash can be repeated: hold any mouse button while plugging in to
+start the bootloader. Use a second mouse or the keyboard while flashing. This is unofficial
+firmware, tested on one mouse, and comes with no warranty.
+
+After flashing, the same page configures the mouse: DPI, buttons, macros, lighting, polling rate.
 
 ## Features
 
@@ -31,7 +52,8 @@ Default DPI: 418 / **798** / 1596 / 2394 CPI (red / green / blue / magenta).
 - **First boot after flashing:** if the PC has not enumerated the mouse within 10 s, it jumps back to
   the bootloader on its own. After the first good enumeration a flag is written and this turns off.
 - The bootloader (0x7000–0x7FFF) is never written. Settings live in 0x6000–0x67FF only.
-- Restore the factory firmware: `make restore-stock` (uses `../factory/factory_firmware_28k.bin`).
+- Restore the factory firmware: flash your `mouse_stock_backup_28k.bin` from the web page, or
+  `make restore-stock FACTORY_FW=your_backup.bin`.
 
 ## Build, check, flash
 
@@ -40,8 +62,11 @@ make check   # build + image checks + static call-graph checks + ucsim simulatio
 make flash   # check, then flash with sinowisp (the running firmware switches itself to ISP)
 ```
 
-Needs `sdcc` (with `ucsim_51`) and sinowisp. The udev rule `../63-sinowealth-mouse.rules` gives
-your user access to the mouse; `62-sinowealth-isp.rules` covers the bootloader.
+Needs `sdcc` (with `ucsim_51`) and [sinowisp](https://github.com/karstx/sinowisp) on the PATH (or
+`SINOWISP=/path/to/sinowisp`). The simulator boots through the real bootloader, so `make check`
+also needs your own 32 KiB dump of the mouse: `FACTORY_FULL=your_dump.bin` (the web page's
+"Back up current firmware only" button saves one; it is not distributed here). On Linux, `udev/63-sinowealth-mouse.rules`
+gives your user access to the mouse and its bootloader.
 
 ## Web studio (configure and flash from the browser)
 
@@ -57,7 +82,7 @@ Open it in Chrome, Edge or another Chromium browser (straight from disk is fine)
   firmware. An unknown bootloader or firmware makes it ask first. With "Keep my settings" it copies
   DPI, buttons and macros across a reflash.
 
-Linux needs the udev rules for `3402:0200` and `0603:1020/1021` so Chrome can open the devices.
+Linux needs `udev/63-sinowealth-mouse.rules` so Chrome can open the devices.
 `make web` rebuilds the page after `make check` and runs its headless-Chrome tests
 (`web/test/`: a simulated mouse and bootloader, including the real factory dump).
 
