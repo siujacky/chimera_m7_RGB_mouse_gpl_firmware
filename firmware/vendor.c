@@ -178,8 +178,14 @@ void vendor_process(void)
         n = (a4 > CHUNK_MAX) ? CHUNK_MAX : a4;
         r[0] = a3;
         r[1] = n;
-        for (i = 0u; i < n; i++) {
-            r[(uint8_t)(2u + i)] = sensor_read((uint8_t)(a3 & 0x7Fu));
+        {
+            uint16_t t0 = app_timestamp();
+            for (i = 0u; i < n; i++) {
+                r[(uint8_t)(2u + i)] = sensor_read((uint8_t)(a3 & 0x7Fu));
+            }
+            t0 = (uint16_t)(app_timestamp() - t0);
+            r[26] = (uint8_t)(t0 & 0xFFu);   /* elapsed for the n reads, 0.5 us units */
+            r[27] = (uint8_t)(t0 >> 8);
         }
         break;
 
@@ -196,10 +202,21 @@ void vendor_process(void)
         r[9] = g_btn_stable;
         r[10] = (uint8_t)(g_tick_load_max & 0xFFu);   /* worst tick, 0.5 us units */
         r[11] = (uint8_t)(g_tick_load_max >> 8);
+        r[12] = (uint8_t)(g_ms & 0xFFu);             /* free-running ms counter */
+        r[13] = (uint8_t)(g_ms >> 8);
         g_tick_load_max = 0u;
         g_live_dx = 0;
         g_live_dy = 0;
         g_live_wheel = 0;
+        break;
+
+    case VCMD_SENSOR_TIMING:
+        if (a1 && a2) {
+            g_sns_srad = a2;
+            g_cfg[CFGO_SNS_SRAD] = a2;
+            g_cfg_dirty = 1u;
+        }
+        r[0] = g_sns_srad;
         break;
 
     case VCMD_PLAY_MACRO:

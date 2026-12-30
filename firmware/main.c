@@ -94,11 +94,33 @@ void isp_jump(void) __naked
 }
 
 volatile __data uint8_t g_tick_1ms;
+volatile __data uint16_t g_ms;     /* free-running 1 ms tick counter */
 
 void timer2_isr(void) __interrupt(INT_VEC_TIMER2)
 {
     TF2 = 0;
     g_tick_1ms = 1u;
+    g_ms++;
+}
+
+/* Timer2-based timestamp in 0.5 us units (wraps every ~32 ms) for on-device timing */
+uint16_t app_timestamp(void)
+{
+    uint8_t h, l;
+    uint16_t ms;
+    __bit ea = EA;
+    EA = 0;
+    h = TH2;
+    l = TL2;
+    if (TF2) {                     /* overflow pending: count it and re-read */
+        h = TH2;
+        l = TL2;
+        ms = (uint16_t)(g_ms + 1u);
+    } else {
+        ms = g_ms;
+    }
+    EA = ea;
+    return (uint16_t)(ms * 2000u + (uint16_t)((((uint16_t)h << 8) | l) - 0xF82Fu));
 }
 
 static void delay_loops(uint16_t loops)
@@ -340,6 +362,7 @@ uint8_t app_current_cpi(void)
 
 void app_apply_dpi(void)
 {
+    g_sns_srad = g_cfg[CFGO_SNS_SRAD] ? g_cfg[CFGO_SNS_SRAD] : SNS_SRAD_DEFAULT;
     uint8_t idx = g_cfg[CFGO_DPI_IDX];
     uint8_t cpi = g_sniper ? g_cfg[CFGO_SNIPER] : g_cfg[(uint8_t)(CFGO_DPI + idx)];
     if (cpi != s_cur_cpi) {
@@ -369,7 +392,7 @@ static void dpi_op(uint8_t op, uint8_t arg)
 
 /* ------------------------------------------------------------------ macro ---- */
 
-static __xdata uint8_t s_m_slot = 0xFFu;   /* 0xFF = idle */
+static __xdata uint8_t s_m_slot;          /* 0xFF = idle (set in main) */
 static __xdata uint8_t s_m_step;
 static __xdata uint8_t s_m_wait;
 static __xdata uint8_t s_m_mode;
@@ -524,7 +547,7 @@ static void on_button_edge(uint8_t i, uint8_t down)
 
 static __xdata int16_t  s_acc_x, s_acc_y;
 static __xdata uint8_t  s_mouse_rep[7];
-static __xdata uint8_t  s_prev_btn = 0xFFu;
+static __xdata uint8_t  s_prev_btn;
 static __xdata uint8_t  s_kbd_rep[9];
 static __xdata uint8_t  s_prev_kbd[9];
 static __xdata uint8_t  s_cons_rep[3];
@@ -783,7 +806,9 @@ void main(void)
     gpio_init();
     check_boot_recovery();          /* must stay first: recovery path for a bad build */
 
+    s_m_slot = 0xFFu;
     config_load();
+    g_sns_srad = g_cfg[CFGO_SNS_SRAD] ? g_cfg[CFGO_SNS_SRAD] : SNS_SRAD_DEFAULT;
     s_wheel_prev = read_wheel_ab();
     sensor_init(g_cfg[(uint8_t)(CFGO_DPI + g_cfg[CFGO_DPI_IDX])]);
     s_cur_cpi = 0u;

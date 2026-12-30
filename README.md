@@ -1,0 +1,75 @@
+# Mouse GPL firmware: SINO WEALTH Wired Gaming Mouse (USB 3402:0200)
+
+Open-source GPLv3 firmware for the "SINO WEALTH Wired Gaming Mouse" (Sino Wealth SH68F90x-family
+8051 MCU, PixArt PAW3212-class sensor), written from scratch in C for SDCC. The factory firmware
+was only read to learn the board's wiring (see `../analysis/HARDWARE.md`); none of its code is used.
+
+## Features
+
+| Feature | Notes |
+|---|---|
+| DPI stages | 1–8 stages, ~38–2394 CPI (sensor register × 38), LED colour per stage |
+| Sniper button | hold for a low CPI, LED turns white |
+| Polling rate | 1000 / 500 / 250 / 125 Hz |
+| Debounce | eager: a click registers on the first 1 ms scan, then 0–30 ms lockout (default 4) |
+| Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle |
+| Macros | 8 slots × 21 steps (key / mouse button down-up, media tap, 0–255 ms delays); play once, repeat while held, or toggle |
+| Keep-awake | after N idle seconds, nudge the pointer N px and back (net zero) |
+| Sensor access | read/write any register, burst reads for frame-capture experiments, adjustable t_SRAD |
+| Settings | applied live; `save` stores them in a wear-levelled flash journal |
+
+Default buttons: Left, Right, Middle, Back, Forward, DPI cycle (inputs 6 and 7 unused).
+Default DPI: 418 / **798** / 1596 / 2394 CPI (red / green / blue / magenta).
+
+## Safety and recovery
+
+- **Hold any mouse button while plugging in** → the mouse starts in the ISP bootloader (`0603:1020`)
+  so it can always be reflashed.
+- **First boot after flashing:** if the PC has not enumerated the mouse within 10 s, it jumps back to
+  the bootloader on its own. After the first good enumeration a flag is written and this turns off.
+- The bootloader (0x7000–0x7FFF) is never written. Settings live in 0x6000–0x67FF only.
+- Restore the factory firmware: `make restore-stock` (uses `../factory/factory_firmware_28k.bin`).
+
+## Build, check, flash
+
+```sh
+make check   # build + image checks + static call-graph checks + ucsim simulation suite
+make flash   # check, then flash with sinowisp (the running firmware switches itself to ISP)
+```
+
+Needs `sdcc` (with `ucsim_51`) and sinowisp. The udev rule `../63-sinowealth-mouse.rules` gives
+your user access to the mouse; `62-sinowealth-isp.rules` covers the bootloader.
+
+## Configure
+
+```sh
+host/mouse_gpl_ctl.py info
+host/mouse_gpl_ctl.py live -w                      # buttons, motion, wheel, worst tick time
+host/mouse_gpl_ctl.py dpi                          # list stages
+host/mouse_gpl_ctl.py dpi set 2 1600 blue
+host/mouse_gpl_ctl.py sniper 400
+host/mouse_gpl_ctl.py button 6 dpi:sniper          # or mouse:left, key:ctrl+c, media:volup, macro:0:hold
+host/mouse_gpl_ctl.py macro set 0 "kd:a 20, ku:a 20"
+host/mouse_gpl_ctl.py button 3 macro:0:hold
+host/mouse_gpl_ctl.py poll 1000
+host/mouse_gpl_ctl.py debounce 2
+host/mouse_gpl_ctl.py keepawake on 240 1
+host/mouse_gpl_ctl.py save
+host/mouse_gpl_ctl.py sensor dump
+```
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `firmware/main.c` | startup, recovery checks, buttons, wheel, actions, macros, keep-awake, LED, reports |
+| `firmware/usb.c` | USB HID stack (EP0 machine from the Chimera KM7 GPL firmware) |
+| `firmware/sensor.c` | PAW3212-class 3-wire driver |
+| `firmware/config.c` | config defaults/validation, flash journal, macro storage |
+| `firmware/vendor.c` | vendor feature-report protocol (runs in the main loop, never in an interrupt) |
+| `firmware/protocol.h` | protocol and config layout shared with the host tool |
+| `tools/make_image.py` | builds and checks the 28 KiB ISP image and the simulator image |
+| `tools/sim_verify.py` | pre-flash verification suite |
+| `host/mouse_gpl_ctl.py` | configuration CLI |
+
+Licence: GPL-3.0-or-later (see `LICENSE`).

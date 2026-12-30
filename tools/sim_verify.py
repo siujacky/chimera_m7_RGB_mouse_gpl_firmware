@@ -76,6 +76,10 @@ def xdumps(out, base, length):
 def check_static(build_dir, syms):
     for bad in ("__gptrget", "__gptrput"):
         assert bad not in syms, f"generic pointer helper {bad} linked"
+    # the custom startup skips SDCC's XINIT copy, so initialised __xdata would silently stay 0
+    mp = open(os.path.join(build_dir, "firmware.map"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"([0-9A-Fa-f]{8})\s+l_XINIT\b", mp)
+    assert m and int(m.group(1), 16) == 0, "initialised __xdata found (XINIT not empty)"
     graph, cur = {}, None
     lab = re.compile(r"^(_[A-Za-z0-9_]+):\s*$")
     call = re.compile(r"^\s*(?:lcall|acall|ljmp|ajmp)\s+(_[A-Za-z0-9_]+)\b")

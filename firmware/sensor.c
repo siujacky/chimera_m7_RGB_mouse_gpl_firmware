@@ -20,6 +20,7 @@
 __xdata uint8_t g_sns_product_id;
 __xdata uint8_t g_sns_ok;
 __xdata uint8_t g_sns_motion;
+__xdata uint8_t g_sns_srad; /* set from config before sensor_init();  t_SRAD in sns_delay units (~1.4 us each on this chip) */
 
 #define P7_SCLK 0x08u
 #define P7_SDIO 0x02u
@@ -95,7 +96,7 @@ uint8_t sensor_read(uint8_t reg)
     SCLK_HIGH();
     sns_tx_byte((uint8_t)(reg & 0x7Fu));
     SDIO_REL();
-    sns_delay(50u);            /* t_SRAD, ~35 us (generous) */
+    sns_delay(g_sns_srad);     /* t_SRAD (address-to-data delay) */
     v = sns_rx_byte();
     NCS_HIGH();
     sns_delay(2u);

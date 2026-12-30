@@ -26,6 +26,9 @@
 extern __xdata uint8_t g_sns_product_id;
 extern __xdata uint8_t g_sns_ok;
 extern __xdata uint8_t g_sns_motion;
+extern __xdata uint8_t g_sns_srad;
+#define SNS_SRAD_DEFAULT 10u /* ~11 us. Measured on this mouse: 0 errors in 7680 reads at every value 1..50
+                              (factory timing was 50 = ~45 us). Tunable via VCMD_SENSOR_TIMING. */
 
 uint8_t sensor_read(uint8_t reg);
 void    sensor_write(uint8_t reg, uint8_t val);

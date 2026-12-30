@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 0u
+#define FW_VER_MINOR 1u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -45,6 +45,8 @@
 #define VCMD_LIVE          0x0Cu /* -> raw_btn, motion, dx lo/hi, dy lo/hi, wheel, idle_s lo/hi,
                                     stable_btn, worst tick load lo/hi (0.5 us units)          */
 #define VCMD_PLAY_MACRO    0x0Du /* [slot]                                                          */
+#define VCMD_SENSOR_TIMING 0x0Eu /* [set, srad] -> srad. set=1: t_SRAD = srad delay units (1..255),
+                                    also stored in config byte CFGO_SNS_SRAD (0 = default)          */
 
 #define VSTATUS_OK    0u
 #define VSTATUS_BUSY  1u
@@ -108,7 +110,8 @@
 #define CFGO_KA_DIST      26u /* 1..50 px */
 #define CFGO_LED_BRIGHT   27u /* reserved */
 #define CFGO_BUTTONS      28u /* 8 x {type, p1, p2} = 24 bytes */
-#define CFGO_RESERVED     52u /* 52..63 */
+#define CFGO_SNS_SRAD     52u /* sensor t_SRAD override, 0 = firmware default */
+#define CFGO_RESERVED     53u /* 53..63 */
 #define CFG_SIZE          64u
 
 /* ---- Macros: 8 slots x 64 bytes. byte 0 = step count (0..21), then 3-byte steps ---- */

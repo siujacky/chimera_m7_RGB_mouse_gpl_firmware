@@ -18,7 +18,9 @@ extern __xdata int16_t  g_live_dx, g_live_dy;
 extern __xdata int8_t   g_live_wheel;
 extern __xdata uint16_t g_tick_load_max;
 
+extern volatile __data uint16_t g_ms;
 void    isp_jump(void) __naked;
+uint16_t app_timestamp(void);
 uint8_t app_current_cpi(void);
 void    app_apply_dpi(void);
 void    led_flash(uint8_t color, uint8_t times);
