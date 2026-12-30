@@ -1,0 +1,321 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * Live configuration, defaults, validation and flash persistence.
+ *
+ * Flash programming uses the IB/SSP interface. Erase/program are restricted to
+ * the NVM window 0x6000..0x65FF so a bug can never touch code or the bootloader.
+ *
+ * Copyright (C) 2026 Mouse GPL Contributors
+ */
+#include "config.h"
+#include "sh68f90x.h"
+
+__xdata uint8_t g_cfg[CFG_SIZE];
+__xdata uint8_t g_macros[MACRO_SLOTS][MACRO_SLOT_SIZE];
+__xdata uint8_t g_cfg_dirty;
+__xdata uint8_t g_save_gen;
+
+static __xdata uint8_t s_active_slot; /* 0..7 or 0xFF */
+
+#define SSP_CMD_PROGRAM 0x6Eu
+#define SSP_CMD_ERASE   0xE6u
+
+static void ssp_unlock_and_go(uint8_t cmd)
+{
+    IB_CON1 = cmd;
+    IB_CON2 = 0x05u;
+    IB_CON3 = 0x0Au;
+    IB_CON4 = 0x09u;
+    IB_CON5 = 0x06u;
+    __asm
+        nop
+        nop
+        nop
+        nop
+    __endasm;
+    IB_CON1 = 0u;
+    IB_CON2 = 0u;
+    IB_CON3 = 0u;
+    IB_CON4 = 0u;
+    IB_CON5 = 0u;
+}
+
+static void ssp_erase_sector(uint8_t sector)
+{
+    __bit saved_ea;
+    if (sector < FLASH_MACRO_SECTOR || sector > FLASH_JOURNAL_SECTOR1) {
+        return;
+    }
+    wdt_kick();
+    saved_ea  = EA;
+    EA        = 0;
+    FLASHCON  = 0u;
+    XPAGE     = (uint8_t)(sector << 1);
+    IB_OFFSET = 0u;
+    ssp_unlock_and_go(SSP_CMD_ERASE);
+    XPAGE     = 0u;
+    EA        = saved_ea;
+    wdt_kick();
+}
+
+static void ssp_write_byte(uint16_t addr, uint8_t val)
+{
+    __bit saved_ea;
+    if (addr < FLASH_MACRO_ADDR || addr >= FLASH_NVM_END) {
+        return;
+    }
+    saved_ea  = EA;
+    EA        = 0;
+    FLASHCON  = 0u;
+    XPAGE     = (uint8_t)(addr >> 8);
+    IB_OFFSET = (uint8_t)(addr & 0xFFu);
+    IB_DATA   = val;
+    ssp_unlock_and_go(SSP_CMD_PROGRAM);
+    XPAGE     = 0u;
+    EA        = saved_ea;
+}
+
+static const __code uint8_t k_default_cfg[CFG_SIZE] = {
+    CFG_MAGIC, CFG_VERSION,
+    4u, 1u,                                       /* 4 DPI stages, start at stage 1 (800) */
+    0x0Bu, 0x15u, 0x2Au, 0x3Fu, 0x07u, 0x0Eu, 0x20u, 0x35u, /* ~418, 798, 1596, 2394, ... CPI */
+    0x01u, 0x02u, 0x04u, 0x05u, 0x03u, 0x06u, 0x07u, 0x01u, /* red, green, blue, magenta, ... */
+    0x07u,                                        /* sniper ~266 CPI */
+    1u,                                           /* 1000 Hz */
+    4u,                                           /* 4 ms eager debounce lockout */
+    0u,                                           /* flags */
+    (uint8_t)(240u & 0xFFu), (uint8_t)(240u >> 8), /* keep-awake: 240 s idle */
+    1u,                                           /* keep-awake: 1 px nudge */
+    0u,
+    /* buttons: {type, p1, p2} */
+    ACT_MOUSE, 0x01u, 0u,       /* 0 P0.5 Left    */
+    ACT_MOUSE, 0x02u, 0u,       /* 1 P0.7 Right   */
+    ACT_MOUSE, 0x04u, 0u,       /* 2 P4.2 Middle  */
+    ACT_MOUSE, 0x08u, 0u,       /* 3 P4.3 Back    */
+    ACT_MOUSE, 0x10u, 0u,       /* 4 P7.0 Forward */
+    ACT_DPI,   DPI_OP_CYCLE, 0u,/* 5 P6.1 DPI     */
+    ACT_NONE,  0u, 0u,          /* 6 P7.6         */
+    ACT_NONE,  0u, 0u,          /* 7 P7.7         */
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u
+};
+
+void config_defaults(void)
+{
+    uint8_t i;
+    for (i = 0u; i < CFG_SIZE; i++) {
+        g_cfg[i] = k_default_cfg[i];
+    }
+}
+
+void macros_clear(void)
+{
+    uint8_t s, i;
+    for (s = 0u; s < MACRO_SLOTS; s++) {
+        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
+            g_macros[s][i] = 0u;
+        }
+    }
+}
+
+void config_sanitize(void)
+{
+    uint8_t i;
+    uint16_t ka;
+    __xdata uint8_t *a;
+
+    g_cfg[CFGO_MAGIC]   = CFG_MAGIC;
+    g_cfg[CFGO_VERSION] = CFG_VERSION;
+    if (g_cfg[CFGO_DPI_COUNT] < 1u || g_cfg[CFGO_DPI_COUNT] > NUM_DPI) {
+        g_cfg[CFGO_DPI_COUNT] = 4u;
+    }
+    if (g_cfg[CFGO_DPI_IDX] >= g_cfg[CFGO_DPI_COUNT]) {
+        g_cfg[CFGO_DPI_IDX] = 0u;
+    }
+    for (i = 0u; i < NUM_DPI; i++) {
+        uint8_t v = g_cfg[(uint8_t)(CFGO_DPI + i)];
+        if (v < CPI_REG_MIN || v > CPI_REG_MAX) {
+            g_cfg[(uint8_t)(CFGO_DPI + i)] = k_default_cfg[(uint8_t)(CFGO_DPI + i)];
+        }
+        g_cfg[(uint8_t)(CFGO_DPI_COLOR + i)] &= 0x07u;
+    }
+    if (g_cfg[CFGO_SNIPER] < CPI_REG_MIN || g_cfg[CFGO_SNIPER] > CPI_REG_MAX) {
+        g_cfg[CFGO_SNIPER] = 0x07u;
+    }
+    i = g_cfg[CFGO_POLL_DIV];
+    if (i != 1u && i != 2u && i != 4u && i != 8u) {
+        g_cfg[CFGO_POLL_DIV] = 1u;
+    }
+    if (g_cfg[CFGO_DEBOUNCE] > 30u) {
+        g_cfg[CFGO_DEBOUNCE] = 30u;
+    }
+    g_cfg[CFGO_FLAGS] &= 0x3Fu;
+    ka = (uint16_t)g_cfg[CFGO_KA_INTERVAL] | ((uint16_t)g_cfg[CFGO_KA_INTERVAL + 1u] << 8);
+    if (ka < 5u)    { ka = 5u; }
+    if (ka > 3600u) { ka = 3600u; }
+    g_cfg[CFGO_KA_INTERVAL]      = (uint8_t)(ka & 0xFFu);
+    g_cfg[CFGO_KA_INTERVAL + 1u] = (uint8_t)(ka >> 8);
+    if (g_cfg[CFGO_KA_DIST] < 1u)  { g_cfg[CFGO_KA_DIST] = 1u; }
+    if (g_cfg[CFGO_KA_DIST] > 50u) { g_cfg[CFGO_KA_DIST] = 50u; }
+
+    for (i = 0u; i < NUM_BUTTONS; i++) {
+        a = CFG_ACTION(i);
+        if (a[0] > ACT_POLL) {
+            a[0] = ACT_NONE;
+        }
+        if (a[0] == ACT_MACRO && (a[1] >= MACRO_SLOTS || a[2] > MACRO_MODE_TOGGLE)) {
+            a[0] = ACT_NONE;
+        }
+        if (a[0] == ACT_DPI && a[1] > DPI_OP_SET) {
+            a[1] = DPI_OP_CYCLE;
+        }
+    }
+    for (i = 0u; i < MACRO_SLOTS; i++) {
+        if (g_macros[i][0] > MACRO_MAX_STEPS) {
+            g_macros[i][0] = 0u;
+        }
+    }
+}
+
+static uint8_t rec_checksum(const __code uint8_t *p)
+{
+    uint8_t i, acc = 0x5Au;
+    for (i = 4u; i < (uint8_t)(4u + CFG_SIZE); i++) {
+        acc = (uint8_t)(((uint8_t)(acc << 1) | (acc >> 7)) ^ p[i]);
+    }
+    return acc;
+}
+
+static uint8_t ram_checksum(void)
+{
+    uint8_t i, acc = 0x5Au;
+    for (i = 0u; i < CFG_SIZE; i++) {
+        acc = (uint8_t)(((uint8_t)(acc << 1) | (acc >> 7)) ^ g_cfg[i]);
+    }
+    return acc;
+}
+
+static const __code uint8_t *slot_ptr(uint8_t s)
+{
+    return (const __code uint8_t *)(FLASH_JOURNAL_ADDR + (uint16_t)s * FLASH_JOURNAL_SLOT);
+}
+
+static uint8_t slot_valid(uint8_t s)
+{
+    const __code uint8_t *p = slot_ptr(s);
+    if (p[0] != 0xA5u || p[1] != 0x5Au || p[4] != CFG_MAGIC || p[5] != CFG_VERSION) {
+        return 0u;
+    }
+    return (rec_checksum(p) == p[3]) ? 1u : 0u;
+}
+
+static uint8_t slot_erased(uint8_t s)
+{
+    const __code uint8_t *p = slot_ptr(s);
+    uint8_t i;
+    for (i = 0u; i < (uint8_t)(4u + CFG_SIZE); i++) {
+        if (p[i] != 0u) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+void config_load(void)
+{
+    uint8_t s, i;
+    const __code uint8_t *p;
+
+    config_defaults();
+    s_active_slot = 0xFFu;
+    g_save_gen    = 0u;
+    for (s = 0u; s < FLASH_JOURNAL_SLOTS; s++) {
+        wdt_kick();
+        if (slot_valid(s)) {
+            s_active_slot = s; /* slots are written in order, the last valid one is newest */
+        }
+    }
+    if (s_active_slot != 0xFFu) {
+        p = slot_ptr(s_active_slot);
+        g_save_gen = p[2];
+        for (i = 0u; i < CFG_SIZE; i++) {
+            g_cfg[i] = p[(uint8_t)(4u + i)];
+        }
+    }
+
+    p = (const __code uint8_t *)FLASH_MACRO_ADDR;
+    for (s = 0u; s < MACRO_SLOTS; s++) {
+        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
+            g_macros[s][i] = *p++;
+        }
+    }
+    config_sanitize();
+    g_cfg_dirty = 0u;
+}
+
+static void save_macros_if_changed(void)
+{
+    const __code uint8_t *p = (const __code uint8_t *)FLASH_MACRO_ADDR;
+    uint8_t s, i, diff = 0u;
+    uint16_t a;
+
+    for (s = 0u; s < MACRO_SLOTS && !diff; s++) {
+        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
+            if (*p++ != g_macros[s][i]) {
+                diff = 1u;
+                break;
+            }
+        }
+    }
+    if (!diff) {
+        return;
+    }
+    ssp_erase_sector(FLASH_MACRO_SECTOR);
+    a = FLASH_MACRO_ADDR;
+    for (s = 0u; s < MACRO_SLOTS; s++) {
+        wdt_kick();
+        for (i = 0u; i < MACRO_SLOT_SIZE; i++) {
+            ssp_write_byte(a++, g_macros[s][i]);
+        }
+    }
+}
+
+void config_save(void)
+{
+    uint8_t target, i, same = 0u;
+    uint16_t a;
+    const __code uint8_t *p;
+
+    config_sanitize();
+    save_macros_if_changed();
+
+    if (s_active_slot != 0xFFu) {
+        p = slot_ptr(s_active_slot);
+        same = 1u;
+        for (i = 0u; i < CFG_SIZE; i++) {
+            if (p[(uint8_t)(4u + i)] != g_cfg[i]) {
+                same = 0u;
+                break;
+            }
+        }
+    }
+    if (!same) {
+        target = (s_active_slot == 0xFFu) ? 0u : (uint8_t)(s_active_slot + 1u);
+        if (target >= FLASH_JOURNAL_SLOTS || !slot_erased(target)) {
+            ssp_erase_sector(FLASH_JOURNAL_SECTOR0);
+            ssp_erase_sector(FLASH_JOURNAL_SECTOR1);
+            target = 0u;
+        }
+        g_save_gen = (uint8_t)(g_save_gen + 1u);
+        a = (uint16_t)(FLASH_JOURNAL_ADDR + (uint16_t)target * FLASH_JOURNAL_SLOT);
+        /* payload first, header last: a power cut mid-write leaves an invalid slot */
+        for (i = 0u; i < CFG_SIZE; i++) {
+            ssp_write_byte((uint16_t)(a + 4u + i), g_cfg[i]);
+        }
+        ssp_write_byte((uint16_t)(a + 2u), g_save_gen);
+        ssp_write_byte((uint16_t)(a + 3u), ram_checksum());
+        ssp_write_byte((uint16_t)(a + 1u), 0x5Au);
+        ssp_write_byte(a, 0xA5u);
+        s_active_slot = target;
+    }
+    g_cfg_dirty = 0u;
+}

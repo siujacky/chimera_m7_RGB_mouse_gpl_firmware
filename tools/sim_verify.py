@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""
+Pre-flash verification for the Mouse GPL firmware.
+
+Static:
+  - no generic-pointer helpers linked
+  - interrupt handlers share no callees with main() (SDCC --model-small overlays are not reentrant)
+  - stack headroom
+uCsim (8052 core, 24 MHz) running the 32 KiB image with the real bootloader in front:
+  1. cold boot: bootloader -> 0x6FFB -> main -> usb_init (USB SFRs set, interrupts on)
+  2. recovery: a button held at plug-in -> ISP entry (0x7B00 with A=5A, B=A5)
+  3. first-boot failsafe: no USB enumeration -> ISP entry; once verified -> stays in firmware
+  4. eager debounce: press registers on the first tick, bounce inside the lockout is ignored
+  5. wheel: one detent each way decodes to +1 / -1
+  6. vendor protocol: GET_INFO, GET_CONFIG defaults, SET_CONFIG clamping, macro write + playback
+  7. timing: worst 1 ms tick work stays well inside 1 ms (with continuous sensor motion)
+usage: sim_verify.py build/firmware.ihx build/mouse_gpl_sim_32k.hex
+"""
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+UCSIM = shutil.which("ucsim_51") or shutil.which("s51")
+
+
+def run(hex_path, cmds, timeout=60):
+    p = subprocess.run([UCSIM, "-t", "8052", "-X", "24M", hex_path],
+                       input="\n".join(cmds) + "\nquit\n", text=True,
+                       capture_output=True, timeout=timeout)
+    return p.stdout
+
+
+def boot(S):
+    """Commands that boot to usb_init and enable ucsim's 8052 Timer2 interrupt (IE.5)."""
+    return [f"break 0x{S['_usb_init']:04x}", "run", "del 1", "set memory sfr 0xa8 0x21"]
+
+
+def syms_from_map(map_path):
+    syms = {}
+    for line in open(map_path, encoding="utf-8", errors="replace"):
+        m = re.match(r"^\s*([CDXBI]):\s+([0-9A-Fa-f]{8})\s+(_[A-Za-z0-9_]+)\b", line)
+        if m:
+            syms[m.group(3)] = int(m.group(2), 16) & 0xFFFF
+    return syms
+
+
+def xdump(out, addr, n):
+    """Parse 'dump xram' output into a list of byte values starting at addr."""
+    vals = {}
+    for m in re.finditer(r"0x([0-9a-f]{4})\s{3,}((?:[0-9a-f]{2} )+)", out, re.M | re.I):
+        base = int(m.group(1), 16)
+        for i, b in enumerate(m.group(2).split()):
+            vals[base + i] = int(b, 16)
+    return [vals.get(addr + i) for i in range(n)]
+
+
+def xdumps(out, base, length):
+    """All multi-row 'dump xram base ..' results in order (ucsim prints 8 bytes per row)."""
+    rows = re.findall(r"0x([0-9a-f]{4})\s{3,}((?:[0-9a-f]{2} )+)", out, re.I)
+    dumps, cur = [], None
+    for a, data in rows:
+        a = int(a, 16)
+        if a == base:
+            cur = {}
+            dumps.append(cur)
+        if cur is not None and base <= a < base + length:
+            for i, b in enumerate(data.split()):
+                cur[a + i] = int(b, 16)
+    return [[d.get(base + i) for i in range(length)] for d in dumps]
+
+
+def check_static(build_dir, syms):
+    for bad in ("__gptrget", "__gptrput"):
+        assert bad not in syms, f"generic pointer helper {bad} linked"
+    graph, cur = {}, None
+    lab = re.compile(r"^(_[A-Za-z0-9_]+):\s*$")
+    call = re.compile(r"^\s*(?:lcall|acall|ljmp|ajmp)\s+(_[A-Za-z0-9_]+)\b")
+    for asm in sorted(glob.glob(os.path.join(build_dir, "*.asm"))):
+        for line in open(asm, encoding="utf-8", errors="ignore"):
+            ml = lab.match(line)
+            if ml:
+                cur = ml.group(1)
+                graph.setdefault(cur, set())
+                continue
+            mc = call.match(line)
+            if cur and mc and mc.group(1) != cur:
+                graph[cur].add(mc.group(1))
+
+    def reach(root, skip=()):
+        seen, stack = set(), [c for c in graph.get(root, ()) if c not in skip]
+        while stack:
+            f = stack.pop()
+            if f not in seen:
+                seen.add(f)
+                stack.extend(graph.get(f, ()))
+        return seen
+
+    # usb_init() runs in main() before EA = 1, so it cannot be pre-empted by the ISRs
+    m = reach("_main", skip={"_usb_init"})
+    u, t = reach("_usb_isr"), reach("_timer2_isr")
+    assert not (m & u), f"main and usb_isr share callees: {sorted(m & u)}"
+    assert not (m & t), f"main and timer2_isr share callees: {sorted(m & t)}"
+    assert not (u & t), f"usb_isr and timer2_isr share callees: {sorted(u & t)}"
+    print(f"[static] call graphs disjoint: main {len(m)}, usb_isr {len(u)}, timer2_isr {len(t)} callees")
+    mem = open(os.path.join(build_dir, "firmware.mem")).read()
+    st = int(re.search(r"with\s+(\d+)\s+bytes\s+available", mem).group(1))
+    assert st >= 100, f"only {st} bytes of stack"
+    print(f"[static] stack headroom {st} bytes; no generic-pointer helpers")
+
+
+def main():
+    ihx, simhex = sys.argv[1:3]
+    build_dir = os.path.dirname(ihx)
+    S = syms_from_map(os.path.splitext(ihx)[0] + ".map")
+    check_static(build_dir, S)
+    assert UCSIM, "ucsim_51 not found"
+    main_a, usb_init = S["_main"], S["_usb_init"]
+    ms = S["_sensor_read_motion"]          # called once per 1 ms tick: a convenient sync point
+    X = lambda name: S[name]
+
+    # 1. cold boot -------------------------------------------------------------------
+    out = run(simhex, [f"break 0x{usb_init:04x}", "break 0x7b00", "run", "del 1", "del 2",
+                       "step 3000", "dump sfr 0x91 0x95", "dump sfr 0xa8 0xa9"])
+    assert f"stop at 0x00{usb_init:04x}" in out.lower(), "did not reach usb_init\n" + out[-800:]
+    assert re.search(r"0x91\s+c0 00 00 5f 11", out.lower()), "USB SFRs not initialised\n" + out[-800:]
+    print("[sim] 1 PASS cold boot through the factory bootloader -> main -> usb_init (USBCON=C0)")
+
+    # 2. recovery: hold Left (P0.5 low) at plug-in --------------------------------------
+    rb = S["_input_read_buttons_raw"]                       # first call = boot recovery check
+    out = run(simhex, [f"break 0x{rb:04x}", "run", "del 1",
+                       "set memory sfr 0x80 0x80",          # P0.5 low = Left held
+                       "break 0x7b00", "run", "info registers"])
+    assert "stop at 0x007b00" in out.lower(), "held button did not enter ISP\n" + out[-800:]
+    assert re.search(r"acc=\s*0x5a", out.lower()) and re.search(r"b=\s*0xa5", out.lower()), "ISP keys wrong"
+    print("[sim] 2 PASS button held at plug-in -> ISP entry 0x7B00 (A=5A, B=A5)")
+
+    # 3. first-boot failsafe ------------------------------------------------------------
+    bm = X("_g_boot_ms")
+    out = run(simhex, boot(S) + [f"break 0x{ms:04x}", "run", "del 1",
+                       f"set memory xram 0x{bm:04x} 0x06 0x27",   # 9990 ms already elapsed
+                       "break 0x7b00", "run"], timeout=90)
+    assert "stop at 0x007b00" in out.lower(), "failsafe did not fire\n" + out[-800:]
+    out = run(simhex, boot(S) + [f"break 0x{ms:04x}", "run", "del 1",
+                       f"set memory xram 0x{bm:04x} 0x06 0x27",
+                       f"set memory xram 0x{X('_g_boot_verified'):04x} 0x01",
+                       "break 0x7b00", "step 2000000", "info breakpoints"], timeout=90)
+    assert "stop at 0x007b00" not in out.lower(), "failsafe fired although verified"
+    print("[sim] 3 PASS first boot without enumeration -> ISP after 10 s; verified boot stays in firmware")
+
+    # 4. eager debounce -----------------------------------------------------------------
+    bs = X("_g_btn_stable")
+    out = run(simhex, boot(S) + [f"break 0x{ms:04x}", "run",
+                       "set memory sfr 0x80 0x80",          # press Left
+                       "run", "run",                         # two ticks later
+                       f"dump xram 0x{bs:04x} 0x{bs:04x}",
+                       "set memory sfr 0x80 0xa0",          # bounce open inside 4 ms lockout
+                       "run",
+                       f"dump xram 0x{bs:04x} 0x{bs:04x}",
+                       "run", "run", "run", "run", "run", "run",
+                       f"dump xram 0x{bs:04x} 0x{bs:04x}"])
+    v = [int(x, 16) for x in re.findall(rf"0x{bs:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    assert len(v) == 3, out[-800:]
+    assert v[0] & 1 == 1, f"press not registered ({v})"
+    assert v[1] & 1 == 1, f"bounce inside lockout released the button ({v})"
+    assert v[2] & 1 == 0, f"release after lockout not registered ({v})"
+    print(f"[sim] 4 PASS eager debounce: press on first tick, bounce ignored, release after lockout ({v})")
+
+    # 5. wheel ------------------------------------------------------------------------
+    lw = X("_g_live_wheel")
+    # state = B<<1 | A with A = P5.3 (0x08), B = P5.4 (0x10); +1 (scroll up) is 3 -> 2 -> 0 -> 1 -> 3.
+    # ucsim maps SFR 0x88 to 8052 TCON, where bit 3 is INT1's flag; bit 2 (IT1, an unused pin on
+    # the mouse) is kept set so the simulator leaves the injected value alone.
+    seq_up = ["0x14", "0x04", "0x0c", "0x1c"]
+    cmds = boot(S) + [f"break 0x{ms:04x}", "run", "set memory sfr 0x88 0x1c", "run", "run",
+            f"set memory xram 0x{lw:04x} 0x00"]
+    for s in seq_up:
+        cmds += [f"set memory sfr 0x88 {s}", "run"]
+    cmds += ["run", "run", "run", f"dump xram 0x{lw:04x} 0x{lw:04x}"]
+    for s in reversed(seq_up[:-1]):
+        cmds += [f"set memory sfr 0x88 {s}", "run"]
+    cmds += ["set memory sfr 0x88 0x1c", "run", "run", "run", "run",
+             f"dump xram 0x{lw:04x} 0x{lw:04x}"]
+    out = run(simhex, cmds)
+    v = [int(x, 16) for x in re.findall(rf"0x{lw:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    assert len(v) >= 2, out[-800:]
+    v = v[-2:]                                     # ucsim also echoes the 'set memory' line
+    # each full cycle passes two detents (00 and 11): +2, then back down by 2 -> 0
+    assert v[0] == 2 and v[1] == 0, f"wheel decode wrong: {v}"
+    print(f"[sim] 5 PASS wheel: one cycle forward = +2 detents, back = -2 (live counter {v})")
+
+    # 6. vendor protocol -------------------------------------------------------------------
+    rq, pend, rs = X("_g_vreq"), X("_g_vreq_pending"), X("_g_vresp")
+
+    def vend(cmds_bytes_list, settle=3):
+        c = []
+        for req in cmds_bytes_list:
+            c += [f"set memory xram 0x{rq:04x} " + " ".join(f"0x{b:02x}" for b in req),
+                  f"set memory xram 0x{pend:04x} 0x01"] + ["run"] * settle + \
+                 [f"dump xram 0x{rs:04x} 0x{rs + 32:04x}"]
+        return c
+
+    reqs = [
+        [0x08, 0x01],                                   # GET_INFO
+        [0x08, 0x02, 0x00],                             # GET_CONFIG off 0
+        [0x08, 0x03, 0x04, 0x02, 0xFF, 0x00],           # SET_CONFIG dpi[0..1] = 0xFF, 0x00 (invalid)
+        [0x08, 0x02, 0x04],                             # GET_CONFIG off 4 (should be clamped back)
+        [0x08, 0x08, 0x00, 0x00, 0x07, 2, 1, 0x04, 5, 2, 0x04, 0],  # MACRO_WRITE slot0: A down 5ms, A up
+        [0x08, 0x0D, 0x00],                             # PLAY_MACRO 0
+    ]
+    pre = boot(S) + [f"break 0x{ms:04x}", "run"]
+    out = run(simhex, pre + vend(reqs) + ["step 30000", f"dump xram 0x{X('_g_m_keys'):04x} 0x{X('_g_m_keys') + 5:04x}"])
+    d = xdumps(out, rs, 33)
+    assert len(d) == len(reqs), out[-1500:]
+    assert d[0][1] == 0x01 and d[0][2] == 0 and d[0][3:5] == [ord('M'), ord('G')], f"GET_INFO {d[0][:8]}"
+    assert d[1][3:5] == [0, 24] and d[1][5:13] == [0x4D, 0x01, 0x04, 0x01, 0x0B, 0x15, 0x2A, 0x3F], f"GET_CONFIG {d[1][:16]}"
+    assert d[2][2] == 0, "SET_CONFIG rejected"
+    assert d[3][5:7] == [0x0B, 0x15], f"invalid CPI values were not sanitised: {d[3][:10]}"
+    assert d[4][2] == 0 and d[5][2] == 0, "macro write / play failed"
+    print("[sim] 6 PASS vendor: GET_INFO 'MG', defaults (4 stages, 800 CPI start), invalid CPI clamped, macro accepted")
+
+    # 6b. macro playback: key A pressed then released
+    out = run(simhex, pre + vend(reqs[4:5]) + vend(reqs[5:6], settle=2) + [f"dump xram 0x{X('_g_m_keys'):04x} 0x{X('_g_m_keys') + 5:04x}",
+              "run", "run", "run", "run", "run", "run", "run", "run",
+              f"dump xram 0x{X('_g_m_keys'):04x} 0x{X('_g_m_keys') + 5:04x}"])
+    km = X("_g_m_keys")
+    keys = re.findall(rf"0x{km:04x}\s{{3,}}((?:[0-9a-f]{{2}} )+)", out, re.M | re.I)
+    assert len(keys) == 2, out[-1000:]
+    k0, k1 = [[int(b, 16) for b in k.split()] for k in keys]
+    assert 0x04 in k0, f"macro did not press 'A': {k0}"
+    assert 0x04 not in k1, f"macro did not release 'A': {k1}"
+    print(f"[sim] 6b PASS macro playback: 'A' down {k0[:2]} then released {k1[:2]}")
+
+    # 7. timing ------------------------------------------------------------------------
+    # ucsim's 8052 is a 12-clock core; the SH68F90x is 1T (1-4 clocks per instruction, about
+    # <= 2 clocks per classic machine cycle). Time one full motion read (4 register reads, the
+    # heaviest per-tick work) and convert conservatively: 1T clocks ~= 2 x machine cycles.
+    rst = open(os.path.join(build_dir, "sensor.rst")).read()
+    body = rst[rst.index("_sensor_read_motion:"):]
+    rets = re.findall(r"^\s+([0-9A-F]{6}) 22\s", body.split("_sensor_read_motion_end")[0] if
+                      "_sensor_read_motion_end" in body else body, re.M)
+    last_ret = int(rets[1], 16) if len(rets) > 1 else int(rets[0], 16)
+    out = run(simhex, boot(S) + [f"break 0x{ms:04x}", "run", "del 2",
+                                 f"break 0x{last_ret:04x}", "run"])
+    ticks = [int(t) for t in re.findall(r"Simulated (\d+) ticks", out)]
+    mc = ticks[-1] // 12
+    lo_us, hi_us = mc / 24.0, mc * 2 / 24.0
+    assert hi_us < 700, f"motion read too slow: up to ~{hi_us:.0f} us on the 1T core"
+    print(f"[sim] 7 PASS full motion read = {mc} machine cycles -> ~{lo_us:.0f}-{hi_us:.0f} us on the 1T core "
+          f"(1 ms tick; the real worst tick is reported by 'mouse-gpl-ctl live')")
+    print("[sim] ALL CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    main()

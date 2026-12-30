@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build system for the Mouse GPL firmware (SINO WEALTH Wired Gaming Mouse 3402:0200)
+
+SDCC     ?= sdcc
+PYTHON   ?= python3
+SINOWISP ?= /home/jackysiu/Work/chimera_km7/bin/sinowisp
+
+BUILD    := build
+FW_SRCS  := firmware/main.c firmware/usb.c firmware/sensor.c firmware/config.c firmware/vendor.c
+FW_HDRS  := $(wildcard firmware/*.h)
+FW_OBJS  := $(patsubst firmware/%.c,$(BUILD)/%.rel,$(FW_SRCS))
+
+SDCC_FLAGS := -mmcs51 --model-small --std-c11 --opt-code-size \
+              --code-size 0x6000 --xram-loc 0x0000 --xram-size 0x0800 --iram-size 256
+
+FACTORY_FULL := ../factory/factory_full_32k.bin
+BOOTLOADER   := $(BUILD)/bootloader_local.bin
+OUT          := $(BUILD)/mouse_gpl
+ISP_ARGS     := --platform sh68f881 --vendor_id 0x3402 --product_id 0x0200 --isp_iface_num 1 --isp_report_id 5
+
+.PHONY: all firmware check flash restore-stock clean
+
+all: firmware
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/%.rel: firmware/%.c $(FW_HDRS) | $(BUILD)
+	$(SDCC) -c $(SDCC_FLAGS) -I firmware $< -o $@
+
+$(BUILD)/firmware.ihx: $(FW_OBJS)
+	$(SDCC) $(SDCC_FLAGS) $(FW_OBJS) -o $@
+
+# The factory bootloader (0x7000..0x7FFF of the local dump) is only used for simulation.
+$(BOOTLOADER): | $(BUILD)
+	@if [ -f $(FACTORY_FULL) ]; then dd if=$(FACTORY_FULL) of=$@ bs=4096 skip=7 count=1 status=none; \
+	 else rm -f $@; fi
+
+firmware: $(BUILD)/firmware.ihx $(BOOTLOADER)
+	$(PYTHON) tools/make_image.py $(BUILD)/firmware.ihx $(if $(wildcard $(BOOTLOADER)),$(BOOTLOADER),-) $(OUT)
+
+check: firmware
+	$(PYTHON) tools/sim_verify.py $(BUILD)/firmware.ihx $(OUT)_sim_32k.hex
+
+flash: check
+	$(SINOWISP) write $(ISP_ARGS) $(OUT)_isp.bin
+
+restore-stock:
+	$(SINOWISP) write $(ISP_ARGS) ../factory/factory_firmware_28k.bin
+
+clean:
+	rm -rf $(BUILD)
