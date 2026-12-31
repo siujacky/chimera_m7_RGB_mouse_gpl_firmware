@@ -93,7 +93,7 @@
   <section id="tab-dpi" class="active">
     <div class="card">
       <h2>DPI stages</h2>
-      <p class="sub">Tap the DPI button to step through the enabled stages, or hold <b>DPI + Forward / Back</b> to step up or down. The LED shows the stage colour. CPI is set in steps of 38.</p>
+      <p class="sub">Hold <b>DPI + Forward / Back</b> to step up or down (clicking the DPI button by itself does nothing by default so accidental taps never change your speed). The LED shows the stage colour. CPI is set in steps of 38.</p>
       <label class="row"><span>Number of stages</span><select id="dpiCount" data-need="gpl"></select></label>
       <table id="dpiTable"><thead><tr><th>Stage</th><th>CPI</th><th></th><th>LED colour</th><th></th></tr></thead><tbody></tbody></table>
     </div>
@@ -177,7 +177,7 @@
       </div>
       <div class="card">
         <h2>Keep-awake</h2>
-        <p class="sub">When idle, moves the pointer a few pixels and straight back so the screen saver or "away" status doesn't kick in. Shortcut on the mouse: press <b>Forward + Back + DPI</b> together (flashes green twice when turned on, red twice when turned off).</p>
+        <p class="sub">When idle, moves the pointer a few pixels and straight back so the screen saver or "away" status doesn't kick in. Turning it on wiggles the pointer right away so you can see it is working. Shortcut on the mouse: press <b>Forward + Back + DPI</b> together (flashes green twice when turned on, red twice when turned off).</p>
         <label class="row"><span>Enabled</span><input type="checkbox" data-flag="32" data-need="gpl"></label>
         <label class="row"><span>After idle (seconds)</span><input type="number" id="kaInterval" min="5" max="3600" data-need="gpl"></label>
         <label class="row"><span>Distance (pixels)</span><input type="number" id="kaDist" min="1" max="50" data-need="gpl"></label>
@@ -282,7 +282,7 @@ const MOUSE_BTNS = [["Left", 1], ["Right", 2], ["Middle", 4], ["Back", 8], ["For
 const MEDIA = [["Volume up", 0xE9], ["Volume down", 0xEA], ["Mute", 0xE2], ["Play / pause", 0xCD], ["Next track", 0xB5],
                ["Previous track", 0xB6], ["Stop", 0xB7], ["Calculator", 0x192], ["Mail", 0x18A], ["Browser home", 0x223],
                ["Browser back", 0x224], ["Browser forward", 0x225], ["Refresh", 0x227]];
-const DPI_OPS = [["Cycle stages", 0], ["Next stage", 1], ["Previous stage", 2], ["Sniper (hold)", 3], ["Go to stage", 4]];
+const DPI_OPS = [["Hold + Fwd/Back (click ignored)", 5], ["Cycle stages", 0], ["Next stage", 1], ["Previous stage", 2], ["Sniper (hold)", 3], ["Go to stage", 4]];
 const MACRO_MODES = [["Play once", 0], ["Repeat while held", 1], ["Toggle on/off", 2]];
 const ACTIONS = [["Disabled", 0], ["Mouse button", 1], ["Keyboard key", 2], ["Media key", 3], ["DPI", 4], ["Macro", 5], ["Keep-awake on/off", 6], ["Cycle polling rate", 7], ["Lighting", 8]];
 const MODS = [["Ctrl", 1], ["Shift", 2], ["Alt", 4], ["Win", 8]];
@@ -531,7 +531,7 @@ function actionSetting(td, a, onChange) {
   }
 }
 function defaultAction(t) {
-  return { 0: [0, 0, 0], 1: [1, 1, 0], 2: [2, 0, 0x04], 3: [3, 0xE9, 0], 4: [4, 0, 0], 5: [5, 0, 0], 6: [6, 0, 0], 7: [7, 0, 0], 8: [8, 0, 0] }[t];
+  return { 0: [0, 0, 0], 1: [1, 1, 0], 2: [2, 0, 0x04], 3: [3, 0xE9, 0], 4: [4, 5, 0], 5: [5, 0, 0], 6: [6, 0, 0], 7: [7, 0, 0], 8: [8, 0, 0] }[t];
 }
 function renderButtons() {
   const tb = $("btnTable").tBodies[0];

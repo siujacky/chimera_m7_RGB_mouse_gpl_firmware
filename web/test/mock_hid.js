@@ -26,7 +26,7 @@
   const defaults = () => {
     const c = new Uint8Array(64);
     c.set([0x4D, 2, 8, 3, 0x07, 0x0B, 0x0E, 0x15, 0x20, 0x2A, 0x35, 0x3F, 1, 3, 2, 6, 4, 5, 3, 7, 7, 1, 4, 0, 240, 0, 1, 160]);
-    c.set([1,1,0, 1,2,0, 1,4,0, 1,8,0, 1,16,0, 4,0,0, 8,0,0, 8,2,0], 28);
+    c.set([1,1,0, 1,2,0, 1,4,0, 1,8,0, 1,16,0, 4,5,0, 8,0,0, 8,2,0], 28);
     c.set([0, 3, 5, 0x00, 0x80, 0xFF], 52);
     return c;
   };
@@ -38,7 +38,7 @@
     const r = new Uint8Array(32); r[0] = b[0]; const d = r.subarray(2);
     const [cmd, a1, a2, a3] = b;
     switch (cmd) {
-      case 1: d.set([0x4D, 0x47, 1, 5, 0x30, 1, 0, live.cfg[3], live.cfg[4 + live.cfg[3]], live.cfg[21], 0]); break;
+      case 1: d.set([0x4D, 0x47, 1, 6, 0x30, 1, 0, live.cfg[3], live.cfg[4 + live.cfg[3]], live.cfg[21], 0]); break;
       case 2: { const n = Math.min(24, 64 - a1); d[0] = a1; d[1] = n; d.set(live.cfg.subarray(a1, a1 + n), 2); break; }
       case 3:
         if (a1 + a2 > 64 || a2 > 24) { r[1] = 2; break; }

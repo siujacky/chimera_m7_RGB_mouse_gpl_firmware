@@ -177,34 +177,42 @@ def main():
     assert v[2] & 1 == 0, f"release after lockout not registered ({v})"
     print(f"[sim] 4 PASS eager debounce: press on first tick, bounce ignored, release after lockout ({v})")
 
-    # 4b. DPI button chords: tap cycles, DPI+Back/Fwd steps down/up, Fwd+Back+DPI toggles keep-awake
+    # 4b. DPI button chords: solo click ignored, DPI+Back/Fwd steps down/up, Fwd+Back+DPI toggles keep-awake + wiggles cursor (net 0)
     cfg_a = X("_g_cfg")
     mb_a  = X("_g_mouse_btns")
+    ldx_a = X("_g_live_dx")
+    ldy_a = X("_g_live_dy")
     T6 = ["run"] * 6
     chord_cmds = boot(S) + [
         f"break 0x{ms:04x}", "run",
-        # 1) Tap DPI (P6.1: 0x3D down, 0x3F up): stage 3 -> 4
+        # 1) Solo click DPI (P6.1: 0x3D down, 0x3F up): ignored by default -> stays at stage 3
         "set memory sfr 0xc0 0x3d", *T6, "set memory sfr 0xc0 0x3f", *T6,
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
-        # 2) Hold DPI + tap Back twice (P4.3: 0x84 down, 0x8C up): stage 4 -> 3 -> 2, mouse_btns stays 0
+        # 2) Hold DPI + tap Back twice (P4.3: 0x84 down, 0x8C up): stage 3 -> 2 -> 1, mouse_btns stays 0
         "set memory sfr 0xc0 0x3d", *T6,
         "set memory sfr 0xb0 0x84", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
         "set memory sfr 0xb0 0x8c", *T6,
         "set memory sfr 0xb0 0x84", *T6, "set memory sfr 0xb0 0x8c", *T6,
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
-        # 3) Still holding DPI, press Fwd (P7.0: 0xEA down), release DPI early, then release Fwd: stage 2 -> 3, no leaked Fwd click
+        # 3) Still holding DPI, press Fwd (P7.0: 0xEA down), release DPI early, then release Fwd: stage 1 -> 2, no leaked Fwd click
         "set memory sfr 0xf8 0xea", *T6,
         "set memory sfr 0xc0 0x3f", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
         "set memory sfr 0xf8 0xeb", *T6,
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
-        # 4) Fwd + Back + DPI (staggered: DPI -> Fwd -> Back): toggles keep-awake ON (0x20), stage stays 3
+        # 4) Fwd + Back + DPI (staggered: DPI -> Fwd -> Back): toggles keep-awake ON (0x20), stage stays 2, runs visible wiggle demo returning to net 0
+        f"set memory xram 0x{ldx_a:04x} 0x00 0x00",
+        f"set memory xram 0x{ldy_a:04x} 0x00 0x00",
         "set memory sfr 0xc0 0x3d", *T6,
         "set memory sfr 0xf8 0xea", "run", "run",
         "set memory sfr 0xb0 0x84", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
-        "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", "set memory sfr 0xc0 0x3f", *T6,
+        "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", "set memory sfr 0xc0 0x3f",
+        *(["run"] * 75),
+        f"dump xram 0x{ldx_a:04x} 0x{ldx_a + 1:04x}", f"dump xram 0x{ldy_a:04x} 0x{ldy_a + 1:04x}",
+        *(["run"] * 600),
+        f"dump xram 0x{ldx_a:04x} 0x{ldx_a + 1:04x}", f"dump xram 0x{ldy_a:04x} 0x{ldy_a + 1:04x}",
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
         f"dump xram 0x{cfg_a + 23:04x} 0x{cfg_a + 23:04x}",
-        # 5) Fwd + Back + DPI again (Fwd+Back first, then DPI): toggles keep-awake OFF (0x00), stage stays 3
+        # 5) Fwd + Back + DPI again (Fwd+Back first, then DPI): toggles keep-awake OFF (0x00), stage stays 2
         "set memory sfr 0xf8 0xea", "set memory sfr 0xb0 0x84", "run", "run",
         "set memory sfr 0xc0 0x3d", *T6,
         "set memory sfr 0xc0 0x3f", "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", *T6,
@@ -213,14 +221,20 @@ def main():
         # 6) Press Fwd alone without DPI -> normal mouse button 0x10 works
         "set memory sfr 0xf8 0xea", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
     ]
-    out = run(simhex, chord_cmds)
+    out = run(simhex, chord_cmds, timeout=90)
     stages = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 3:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     flags  = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 23:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     mbtns  = [int(x, 16) for x in re.findall(rf"0x(?:00)?{mb_a:02x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
-    assert stages == [4, 2, 3, 3, 3], f"DPI chord stages wrong: {stages}\n" + out[-1200:]
+    ldxs   = xdumps(out, ldx_a, 2)[-2:]
+    ldys   = xdumps(out, ldy_a, 2)[-2:]
+    # Subtract ucsim's open-bus (-1,-1)/tick sensor background to isolate horizontal keep-awake demo dx
+    dx_mid = int.from_bytes(bytes(ldxs[0]), "little", signed=True) - int.from_bytes(bytes(ldys[0]), "little", signed=True)
+    dx_end = int.from_bytes(bytes(ldxs[1]), "little", signed=True) - int.from_bytes(bytes(ldys[1]), "little", signed=True)
+    assert stages == [3, 1, 2, 2, 2], f"DPI chord stages wrong: {stages}\n" + out[-1200:]
     assert (flags[0] & 0x20) == 0x20 and (flags[1] & 0x20) == 0x00, f"keep-awake chord toggle wrong: {flags}"
+    assert dx_mid >= 60 and dx_end == 0, f"keep-awake demo wiggle wrong: mid={dx_mid}, end={dx_end}"
     assert mbtns == [0, 0, 0, 0x10], f"side button suppression/normal press wrong: {mbtns}\n" + out[-800:]
-    print("[sim] 4b PASS DPI chords: tap=4, DPI+Back x2=2, DPI+Fwd=3, Fwd+Back+DPI toggles keep-awake (no leaked clicks)")
+    print(f"[sim] 4b PASS DPI chords: solo click ignored (3), DPI+Back x2=1, DPI+Fwd=2, Fwd+Back+DPI demo dx=+{dx_mid}->0")
 
     # 5. wheel ------------------------------------------------------------------------
     lw = X("_g_live_wheel")

@@ -73,7 +73,8 @@ void vendor_process(void)
         }
         break;
 
-    case VCMD_SET_CONFIG:
+    case VCMD_SET_CONFIG: {
+        uint8_t prev_ka = (uint8_t)(g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE);
         n = clamp_chunk(a1, a2);
         if (n == 0u || n != a2) {
             s_resp[2] = VSTATUS_ERROR;
@@ -86,7 +87,12 @@ void vendor_process(void)
         g_sniper = 0u;
         app_apply_dpi();
         g_cfg_dirty = 1u;
+        if (!prev_ka && (g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE)) {
+            led_flash(2u, 2u);
+            keepawake_start_demo();
+        }
         break;
+    }
 
     case VCMD_SAVE:
         macro_stop();

@@ -12,8 +12,8 @@ over hidraw. No dependencies beyond the Python standard library. Linux only.
   mouse_gpl_ctl.py flag invert-x|invert-y|swap-xy|wheel-invert|led-off on|off
   mouse_gpl_ctl.py keepawake on|off [SECONDS [PIXELS]]
   mouse_gpl_ctl.py button                      show the 8 button actions (0..7)
-  mouse_gpl_ctl.py button IDX ACTION           e.g. mouse:left  key:ctrl+c  media:volup  dpi:cycle
-                                               dpi:sniper  dpi:set:2  macro:0:once|hold|toggle
+  mouse_gpl_ctl.py button IDX ACTION           e.g. mouse:left  key:ctrl+c  media:volup  dpi:shift
+                                               dpi:cycle  dpi:sniper  dpi:set:2  macro:0:once|hold|toggle
                                                led:toggle  keepawake  poll  none
   mouse_gpl_ctl.py macro show SLOT | macro play SLOT | macro clear SLOT
   mouse_gpl_ctl.py macro set SLOT "kd:a 20, ku:a 20, bd:left 15, bu:left 0, wait:100, media:mute"
@@ -58,7 +58,7 @@ ACT = dict(none=0, mouse=1, key=2, media=3, dpi=4, macro=5, keepawake=6, poll=7,
 LED_OPS = ["mode", "toggle", "brightness", "speed", "set"]
 LED_MODES = ["dpi", "breathe", "spectrum", "wave", "custom", "custom-breathe", "reactive",
              "comet", "spectrum-breathe", "off"]
-DPI_OPS = ["cycle", "up", "down", "sniper", "set"]
+DPI_OPS = ["cycle", "up", "down", "sniper", "set", "shift"]
 MACRO_MODES = ["once", "hold", "toggle"]
 MSTEP = {"kd": 1, "ku": 2, "bd": 3, "bu": 4, "wait": 5, "media": 6}
 COMMANDS = {"info", "live", "config", "dpi", "sniper", "poll", "debounce", "flag", "keepawake",

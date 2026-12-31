@@ -90,7 +90,7 @@ static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     ACT_MOUSE, 0x04u, 0u,       /* 2 P4.2 Middle  */
     ACT_MOUSE, 0x08u, 0u,       /* 3 P4.3 Back    */
     ACT_MOUSE, 0x10u, 0u,       /* 4 P7.0 Forward */
-    ACT_DPI,   DPI_OP_CYCLE, 0u,/* 5 P6.1 DPI     */
+    ACT_DPI,   DPI_OP_SHIFT, 0u,/* 5 P6.1 DPI (hold + Fwd/Back; solo click ignored) */
     ACT_LED,   LED_OP_MODE, 0u, /* 6 P7.6 LED mode button (factory: LED mode / hold = off) */
     ACT_LED,   LED_OP_BRIGHT, 0u,/* 7 P7.7 (factory: profile switch) */
     0u,                         /* sensor t_SRAD: default */
@@ -179,8 +179,8 @@ void config_sanitize(void)
         } else if (t == ACT_LED && (p1 > LED_OP_SET_MODE || p2 >= LED_MODES)) {
             a[1] = LED_OP_MODE;
             a[2] = 0u;
-        } else if (t == ACT_DPI && p1 > DPI_OP_SET) {
-            a[1] = DPI_OP_CYCLE;
+        } else if (t == ACT_DPI && p1 > DPI_OP_SHIFT) {
+            a[1] = DPI_OP_SHIFT;
         }
     }
     a = &g_macros[0][0];

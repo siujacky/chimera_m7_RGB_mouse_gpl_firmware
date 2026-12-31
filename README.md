@@ -29,22 +29,22 @@ After flashing, the same page configures the mouse: DPI, buttons, macros, lighti
 
 | Feature | Notes |
 |---|---|
-| DPI stages | 1–8 stages (default 8), ~38–2394 CPI (sensor register × 38), LED colour per stage; tap DPI to cycle, or hold **DPI + Forward / Back** to step up / down |
+| DPI stages | 1–8 stages (default 8), ~38–2394 CPI (sensor register × 38), LED colour per stage; hold **DPI + Forward / Back** to step up / down (clicking DPI alone is ignored by default to prevent accidental changes) |
 | Sniper button | hold for a low CPI, LED turns white |
 | Polling rate | 1000 / 500 / 250 / 125 Hz |
 | Debounce | eager: a click registers on the first 1 ms scan, then 0–30 ms lockout (default 4) |
 | Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle, lighting |
 | Lighting | 7 RGB LEDs: 10 effects (DPI colour steady / breathing, spectrum, rainbow wave, custom colour steady / breathing, reactive, comet, spectrum breathing, off), brightness, speed, custom colour; DPI changes flash the stage colour; blanks automatically during USB suspend |
 | Macros | 8 slots × 21 steps (key / mouse button down-up, 8-bit media tap, 0–255 ms delays); play once, repeat while held, or toggle |
-| Keep-awake | after 5–3600 idle seconds, nudge the pointer 1–50 px and back (net zero); toggle on the mouse with **Forward + Back + DPI** (2 green flashes = on, 2 red = off); pauses during USB suspend |
+| Keep-awake | after 5–3600 idle seconds, nudge the pointer 1–50 px and back (net zero); turning it on wiggles the pointer immediately as a confirmation demo; toggle on the mouse with **Forward + Back + DPI** (2 green flashes = on, 2 red = off); pauses during USB suspend |
 | USB power & wake | LEDs turn off and sensor rests when the PC sleeps; button click or wheel scroll wakes the host (USB Remote Wakeup) |
 | Sensor access | read/write any register, burst reads for frame-capture experiments, adjustable t_SRAD |
 | Settings | applied live; `save` stores them in a wear-levelled flash journal; on-mouse button changes autosave after 3 s |
 
-Default buttons: Left, Right, Middle, Back, Forward, DPI (tap: cycle stage; hold + Forward/Back:
-step DPI up/down; Forward + Back + DPI: keep-awake on/off), LED button (short press: next effect,
-hold 1 s: lights on/off), profile button (brightness step). Changes made with the buttons on the
-mouse are saved by themselves after 3 s.
+Default buttons: Left, Right, Middle, Back, Forward, DPI shift (single click: ignored; hold +
+Forward/Back: step DPI up/down; Forward + Back + DPI: keep-awake on/off with live pointer demo),
+LED button (short press: next effect, hold 1 s: lights on/off), profile button (brightness step).
+Changes made with the buttons on the mouse are saved by themselves after 3 s.
 Default DPI (8 stages): 266 / 418 / 532 / **798** / 1216 / 1596 / 2014 / 2394 CPI (red / yellow / green / cyan / blue / magenta / yellow / white).
 
 ## Safety and recovery

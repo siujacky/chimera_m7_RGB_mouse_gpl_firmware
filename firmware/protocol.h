@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 5u
+#define FW_VER_MINOR 6u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -108,6 +108,7 @@
 #define DPI_OP_DOWN   2u
 #define DPI_OP_SNIPER 3u /* hold: use sniper_cpi                                               */
 #define DPI_OP_SET    4u
+#define DPI_OP_SHIFT  5u /* hold + Fwd/Back steps DPI up/down; single click ignored            */
 
 #define MACRO_MODE_ONCE   0u /* play once per press                                             */
 #define MACRO_MODE_HOLD   1u /* repeat while held                                               */

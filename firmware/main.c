@@ -520,23 +520,57 @@ static __bit s_ka_chorded;              /* Fwd+Back+DPI keep-awake toggle fired 
 static __data uint8_t s_btn_suppressed; /* side buttons consumed by chord until released */
 static __data uint8_t s_dpi_pend_dir;   /* pending side-button DPI step: 0 none, 1 up, 2 down */
 
+static uint8_t is_dpi_shift_act(const __xdata uint8_t *a)
+{
+    return (a[0] == ACT_DPI && (a[1] == DPI_OP_SHIFT || a[1] == DPI_OP_CYCLE)) ? 1u : 0u;
+}
+
 static uint8_t any_dpi_cycle_held(void)
 {
     uint8_t i, m = 1u, st = g_btn_stable;
     const __xdata uint8_t *a = &g_cfg[CFGO_BUTTONS];
     for (i = 0u; i < NUM_BUTTONS; i++, m = (uint8_t)(m << 1), a += 3u) {
-        if ((st & m) && a[0] == ACT_DPI && a[1] == DPI_OP_CYCLE) {
+        if ((st & m) && is_dpi_shift_act(a)) {
             return 1u;
         }
     }
     return 0u;
 }
 
+__xdata uint16_t g_idle_ms;
+__xdata uint16_t g_idle_s;
+static __xdata uint8_t s_ka_phase;
+static __xdata uint8_t s_ka_timer;
+static __xdata int8_t  s_ka_move;
+static __xdata uint8_t s_ka_demo_phase; /* 1..8 = 640 ms +/-80 px wiggle demo (net 0), 0 = idle */
+static __xdata uint8_t s_ka_demo_cnt;
+static __xdata uint8_t s_ka_demo_div;
+
+void keepawake_start_demo(void)
+{
+    g_idle_s = 0u;
+    g_idle_ms = 0u;
+    s_ka_phase = 0u;
+    s_ka_move = 0;
+    s_ka_demo_phase = 1u;
+    s_ka_demo_cnt = 40u;
+    s_ka_demo_div = 0u;
+}
+
 static void toggle_keepawake(void)
 {
+    uint8_t on;
     g_cfg[CFGO_FLAGS] ^= CFG_KA_ENABLE;
+    on = (uint8_t)(g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE);
     g_led_btn_changed = 1u;
-    led_flash((g_cfg[CFGO_FLAGS] & CFG_KA_ENABLE) ? 2u : 1u, 2u);
+    led_flash(on ? 2u : 1u, 2u);
+    if (on) {
+        keepawake_start_demo();
+    } else {
+        s_ka_demo_phase = 0u;
+        s_ka_phase = 0u;
+        s_ka_move = 0;
+    }
 }
 
 static void on_button_edge(uint8_t i, uint8_t down, __bit now_shift)
@@ -561,8 +595,7 @@ static void on_button_edge(uint8_t i, uint8_t down, __bit now_shift)
         }
         return;
     }
-    if (down && now_shift && (i == BTN_IDX_FWD || i == BTN_IDX_BACK) &&
-        !(t == ACT_DPI && a[1] == DPI_OP_CYCLE)) {
+    if (down && now_shift && (i == BTN_IDX_FWD || i == BTN_IDX_BACK) && !is_dpi_shift_act(a)) {
         s_dpi_chorded = 1;
         s_btn_suppressed |= mask;
         if (!s_ka_chorded) {
@@ -576,6 +609,8 @@ static void on_button_edge(uint8_t i, uint8_t down, __bit now_shift)
         if (a[1] == DPI_OP_SNIPER) {
             g_sniper = down;
             app_apply_dpi();
+        } else if (a[1] == DPI_OP_SHIFT) {
+            /* chord-only mode: single click intentionally has no function */
         } else if (a[1] == DPI_OP_CYCLE) {
             if (!down && !now_shift && !s_dpi_chorded) {
                 dpi_op(DPI_OP_CYCLE, 0u);
@@ -622,7 +657,6 @@ static void handle_buttons_1ms(uint8_t chg)
         s_dpi_chorded = 0;
         s_ka_chorded = 0;
         s_dpi_pend_dir = 0u;
-        led_show_dpi();
     }
     if (now_shift && !s_ka_chorded && (g_btn_stable & BTN_MASK_SIDE) == BTN_MASK_SIDE) {
         s_ka_chorded = 1;
@@ -664,13 +698,8 @@ static __xdata uint8_t  s_mouse_rep[7];
 __xdata uint8_t g_kbd_rep[9];
 static __xdata uint8_t  s_prev_kbd[9];
 __xdata uint8_t g_cons_rep[3];
-__xdata uint16_t g_idle_ms;
-__xdata uint16_t g_idle_s;
 __xdata int16_t  g_live_dx, g_live_dy;
 __xdata int8_t   g_live_wheel;
-static __xdata uint8_t s_ka_phase;
-static __xdata uint8_t s_ka_timer;
-static __xdata int8_t  s_ka_move;
 
 static void add_motion(int16_t dx, int16_t dy)
 {
@@ -766,6 +795,21 @@ static void keepawake_tick_1ms(void)
     if (g_usb_suspended) {
         return;
     }
+    if (s_ka_demo_phase) {
+        /* 8 phases x 40 steps x 2 ms (+/-2 px): two smooth +/-80 px wiggles over 640 ms, net 0 */
+        if (++s_ka_demo_div >= 2u) {
+            uint8_t p = s_ka_demo_phase;
+            int8_t step = (p & 2u) ? (int8_t)-2 : (int8_t)2;
+            s_ka_demo_div = 0u;
+            s_acc_x += step;
+            g_live_dx += step;
+            if (--s_ka_demo_cnt == 0u) {
+                s_ka_demo_cnt = 40u;
+                s_ka_demo_phase = (p >= 8u) ? 0u : (uint8_t)(p + 1u);
+            }
+        }
+        return;
+    }
     if (s_ka_phase) {
         if (++s_ka_timer >= 40u) {   /* move back after 40 ms: net zero */
             s_ka_timer = 0u;
@@ -858,6 +902,9 @@ static void reset_report_state(void)
     s_ka_chorded = 0;
     s_btn_suppressed = 0u;
     s_dpi_pend_dir = 0u;
+    s_ka_demo_phase = 0u;
+    s_ka_phase = 0u;
+    s_ka_move = 0;
 }
 
 /* ------------------------------------------------------- first-boot marker ---- */

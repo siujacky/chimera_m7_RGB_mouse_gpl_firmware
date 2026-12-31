@@ -27,6 +27,7 @@ void     isp_jump(void) __naked;
 uint16_t app_timestamp(void);
 uint8_t  app_current_cpi(void);
 void     app_apply_dpi(void);
+void     keepawake_start_demo(void);
 void     led_flash(uint8_t color, uint8_t times);
 void     macro_start(uint8_t slot, uint8_t mode, uint8_t trigger);
 void     macro_stop(void);
