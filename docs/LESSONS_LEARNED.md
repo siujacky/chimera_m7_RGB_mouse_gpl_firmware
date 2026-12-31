@@ -163,3 +163,27 @@ Auditing and tightening the firmware reduced Flash usage by **925 bytes** (`12,7
   `--disable-renderer-backgrounding`, and `--disable-backgrounding-occluded-windows` in
   [`web/test/run_studio_test.mjs`](../web/test/run_studio_test.mjs) keeps the full 4-scenario
   browser test suite deterministic (~2–3 s).
+
+---
+
+## 5. UX, Multi-Button Chords & Desktop Compositor Lessons (`v1.5`–`v1.8`)
+
+- **Staggered multi-button chords & release-order suppression (`s_btn_suppressed`):** Humans never
+  press or release 2–3 buttons (`DPI + Forward/Back` or `Forward + Back + DPI`) within the same
+  1 ms scan. Masking chorded side buttons via `s_btn_suppressed` until each side button physically
+  releases prevents leaked browser Back/Forward clicks when `DPI` is lifted first, and deferring
+  single-side-button DPI steps until side-button (or DPI) release allows a staggered 3-button
+  `Forward + Back + DPI` press to toggle Keep-awake without bumping DPI mid-chord.
+- **Accidental top-button protection (`dpi:shift`) & `all-off` LED cycling:** Because the top DPI
+  button sits right behind the scroll wheel, defaulting it to `DPI_OP_SHIFT` (`Hold + Forward/Back`
+  steps across all 8 ascending stages `266..2394 CPI`; solo click does nothing) eliminates
+  accidental pointer-speed jumps. Likewise, defaulting lighting to `LED_MODE_OFF` (`all-off`) and
+  including `LED_MODE_OFF` in the LED button's short-press cycle (while keeping per-LED HID
+  notification overrides active on top) works cleanly for non-gaming desktop setups.
+- **Why `1 px` Keep-awake nudges fail under Wayland / HiDPI (`libinput` deceleration):** On Linux
+  Wayland compositors with `libinput` adaptive pointer acceleration and `1.5×`–`2×` display scaling,
+  an isolated `1`-count raw HID report decelerates to `~0.3` logical pixels (`0` integer `clientX`
+  delta in XWayland/Chromium/Electron apps) and is invisible on screen. Using a **`10 px` nudge held
+  for `120 ms` before returning `-10 px` (net zero)** every **`120 s` (2 min)** — paired with an
+  immediate `640 ms` `±80 px` net-zero wiggle demo on activation — ensures unmistakable visual
+  feedback and reliable idle reset across Wayland, X11, and web apps.
