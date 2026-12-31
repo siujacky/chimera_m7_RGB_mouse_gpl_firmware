@@ -386,12 +386,15 @@ def main(argv):
     with Mouse() as m:
         if cmd == "info":
             r = m.request(0x01)
+            cfg = m.get_cfg()
+            ka_s = cfg[CFGO["KA_INTERVAL"]] | (cfg[CFGO["KA_INTERVAL"] + 1] << 8)
+            ka_px = cfg[CFGO["KA_DIST"]]
             flags = r[5]
             print(f"device      {m.path}  firmware {chr(r[0])}{chr(r[1])} v{r[2]}.{r[3]}")
             print(f"sensor      product id 0x{r[4]:02X} ({'OK' if flags & 1 else 'NOT DETECTED'})")
             print(f"dpi         stage {r[7]}  {reg_to_cpi(r[8])} CPI (reg 0x{r[8]:02X}){'  [sniper]' if flags & 8 else ''}")
             print(f"polling     {1000 // r[9]} Hz")
-            print(f"keep-awake  {'on' if flags & 4 else 'off'}")
+            print(f"keep-awake  {'on' if flags & 4 else 'off'} (every {ka_s} s, {ka_px} px)")
             print(f"settings    {'unsaved changes' if flags & 2 else 'saved'} (save generation {r[10]})")
             print(f"buttons     raw 0b{r[6]:08b}")
         elif cmd == "live":
@@ -456,17 +459,22 @@ def main(argv):
             f = (f | bit) if argv[2] == "on" else (f & ~bit)
             m.set_cfg(CFGO["FLAGS"], [f])
         elif cmd == "keepawake":
-            if argv[1] not in ("on", "off"):
-                raise SystemExit("usage: keepawake <on|off> [SECONDS [PIXELS]]")
             cfg = m.get_cfg()
-            f = cfg[CFGO["FLAGS"]]
-            f = (f | 0x20) if argv[1] == "on" else (f & ~0x20)
-            m.set_cfg(CFGO["FLAGS"], [f])
-            if len(argv) > 2:
-                s = check_range(argv[2], 5, 3600, "keep-awake idle seconds")
-                m.set_cfg(CFGO["KA_INTERVAL"], [s & 0xFF, s >> 8])
-            if len(argv) > 3:
-                m.set_cfg(CFGO["KA_DIST"], [check_range(argv[3], 1, 50, "keep-awake pixels")])
+            if len(argv) == 1:
+                ka_s = cfg[CFGO["KA_INTERVAL"]] | (cfg[CFGO["KA_INTERVAL"] + 1] << 8)
+                print(f"keep-awake: {'on' if cfg[CFGO['FLAGS']] & 0x20 else 'off'} "
+                      f"(every {ka_s} s, {cfg[CFGO['KA_DIST']]} px)")
+            else:
+                if argv[1] not in ("on", "off"):
+                    raise SystemExit("usage: keepawake [on|off [SECONDS [PIXELS]]]")
+                f = cfg[CFGO["FLAGS"]]
+                f = (f | 0x20) if argv[1] == "on" else (f & ~0x20)
+                m.set_cfg(CFGO["FLAGS"], [f])
+                if len(argv) > 2:
+                    s = check_range(argv[2], 5, 3600, "keep-awake idle seconds")
+                    m.set_cfg(CFGO["KA_INTERVAL"], [s & 0xFF, s >> 8])
+                if len(argv) > 3:
+                    m.set_cfg(CFGO["KA_DIST"], [check_range(argv[3], 1, 50, "keep-awake pixels")])
         elif cmd == "button":
             if len(argv) == 1:
                 cfg = m.get_cfg()

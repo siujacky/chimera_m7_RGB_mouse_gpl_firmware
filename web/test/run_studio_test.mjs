@@ -90,7 +90,7 @@ check(JSON.stringify(await ev(`__mock.vec`)) === JSON.stringify([image[1], image
 check((await ev(`__mock.errors`)).length === 0, "bootloader never written, protocol errors: none");
 await waitFor(`!flashing`);
 await click("#btnConnect");
-check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.7")`), "reconnect shows Mouse GPL v1.7: " + await ev(`document.getElementById("statusText").textContent`));
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.8")`), "reconnect shows Mouse GPL v1.8: " + await ev(`document.getElementById("statusText").textContent`));
 check(!(await ev(`document.querySelector('[data-tab=dpi]').disabled`)), "config tabs enabled");
 
 // ---------- B: GPL mouse, change settings, test defaults/live view, reflash keeping settings ----------
@@ -106,7 +106,7 @@ await click("#macroPlay"); check(await waitFor(`__mock.log.includes("play 0")`),
 await ev(`(()=>{const s=document.getElementById("poll"); s.value="4"; s.dispatchEvent(new Event("change"));})()`);
 check(await waitFor(`__mock.fw().cfg[21] === 4`), "poll changed to 250 Hz before testing defaults");
 await click("#btnDefaults");
-check(await waitFor(`__mock.fw().cfg[2] === 8 && __mock.fw().cfg[53] === 9 && __mock.fw().cfg[21] === 1 && __mock.fw().macros[0][0] === 2`), "Factory defaults resets settings (8 DPI stages, All off lighting) and preserves macros");
+check(await waitFor(`__mock.fw().cfg[2] === 8 && __mock.fw().cfg[53] === 9 && __mock.fw().cfg[24] === 120 && __mock.fw().cfg[26] === 10 && __mock.fw().cfg[21] === 1 && __mock.fw().macros[0][0] === 2`), "Factory defaults resets settings (8 DPI stages, All off, 120 s / 10 px keep-awake) and preserves macros");
 await ev(`document.querySelector("[data-tab=live]").click()`);
 await click("#liveToggle");
 await sleep(260);

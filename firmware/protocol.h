@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 7u
+#define FW_VER_MINOR 8u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */

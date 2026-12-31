@@ -811,7 +811,7 @@ static void keepawake_tick_1ms(void)
         return;
     }
     if (s_ka_phase) {
-        if (++s_ka_timer >= 40u) {   /* move back after 40 ms: net zero */
+        if (++s_ka_timer >= 120u) {  /* move back after 120 ms: net zero */
             s_ka_timer = 0u;
             if (s_ka_phase == 1u) {
                 s_ka_move = (int8_t)-(int8_t)g_cfg[CFGO_KA_DIST];
@@ -858,6 +858,7 @@ static void report_tick_1ms(uint8_t activity)
 
     if (s_ka_move) {
         s_acc_x += s_ka_move;
+        g_live_dx += s_ka_move;
         s_ka_move = 0;
     }
 

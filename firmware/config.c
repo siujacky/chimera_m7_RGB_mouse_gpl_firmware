@@ -81,8 +81,8 @@ static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     1u,                                           /* 1000 Hz */
     4u,                                           /* 4 ms eager debounce lockout */
     0u,                                           /* flags */
-    (uint8_t)(240u & 0xFFu), (uint8_t)(240u >> 8), /* keep-awake: 240 s idle */
-    1u,                                           /* keep-awake: 1 px nudge */
+    (uint8_t)(120u & 0xFFu), (uint8_t)(120u >> 8), /* keep-awake: 120 s (2 min) idle */
+    10u,                                          /* keep-awake: 10 px nudge */
     160u,                                         /* LED brightness */
     /* buttons: {type, p1, p2} */
     ACT_MOUSE, 0x01u, 0u,       /* 0 P0.5 Left    */

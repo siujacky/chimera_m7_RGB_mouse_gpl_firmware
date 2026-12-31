@@ -185,6 +185,7 @@ def main():
     T6 = ["run"] * 6
     chord_cmds = boot(S) + [
         f"break 0x{ms:04x}", "run",
+        f"dump xram 0x{cfg_a + 24:04x} 0x{cfg_a + 26:04x}",              # verify 120 s (2 min), 10 px defaults
         # 1) Solo click DPI (P6.1: 0x3D down, 0x3F up): ignored by default -> stays at stage 3
         "set memory sfr 0xc0 0x3d", *T6, "set memory sfr 0xc0 0x3f", *T6,
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
@@ -229,6 +230,8 @@ def main():
         f"dump xram 0x{cfg_a + 53:04x} 0x{cfg_a + 53:04x}",
     ]
     out = run(simhex, chord_cmds, timeout=90)
+    ka_cfg = xdumps(out, cfg_a + 24, 3)[0]
+    assert ka_cfg == [120, 0, 10], f"keep-awake default not 120 s / 10 px: {ka_cfg}"
     stages = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 3:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     flags  = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 23:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     lmodes = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 53:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)][-3:]
@@ -244,6 +247,40 @@ def main():
     assert mbtns == [0, 0, 0, 0x10], f"side button suppression/normal press wrong: {mbtns}\n" + out[-800:]
     assert [lmodes[0], lmodes[1], lmodes[2]] == [9, 0, 9] or lmodes == [0, 8, 9], f"LED mode cycle wrong: {lmodes}"
     print(f"[sim] 4b PASS DPI chords: solo click ignored (3), DPI+Back x2=1, DPI+Fwd=2, Fwd+Back+DPI demo dx=+{dx_mid}->0")
+
+    # 4c. Periodic 2-minute (120 s) keep-awake nudge (+10 px then -10 px after 120 ms -> net 0)
+    lt_fn  = S["_led_tick_1ms"]
+    ids_a  = X("_g_idle_s")
+    idm_a  = X("_g_idle_ms")
+    ucfg_a = X("_g_usb_configured")
+    sh_a   = X("_g_sensor_hold_ms")
+    out = run(simhex, boot(S) + [
+        f"break 0x{lt_fn:04x}", "run",
+        f"set memory iram 0x{sh_a:02x} 0xf0",               # pause sensor motion so activity=0
+        f"set memory iram 0x{ucfg_a:02x} 0x01",             # USB enumerated
+        f"set memory xram 0x{cfg_a + 23:04x} 0x20",         # CFG_KA_ENABLE on
+        f"set memory xram 0x{ldx_a:04x} 0x00 0x00",
+        f"set memory xram 0x{ids_a:04x} 0x77 0x00",         # 119 s
+        f"set memory xram 0x{idm_a:04x} 0xe6 0x03",         # 998 ms
+        "run",                                              # 119.999 s -> quiet
+        f"dump xram 0x{ids_a:04x} 0x{ids_a + 1:04x}",
+        f"dump xram 0x{ldx_a:04x} 0x{ldx_a + 1:04x}",
+        "set memory sfr 0x97 0x00",                         # clear EP1CON busy
+        "run", "set memory sfr 0x97 0x00", "run",           # crosses 120.000 s (2 min) -> +10 px sent, idle_s -> 0
+        f"dump xram 0x{ids_a:04x} 0x{ids_a + 1:04x}",
+        f"dump xram 0x{ldx_a:04x} 0x{ldx_a + 1:04x}",
+        "set memory sfr 0x97 0x00",
+        *(["run"] * 125),                                   # 120 ms later -> -10 px sent -> net 0
+        f"dump xram 0x{ldx_a:04x} 0x{ldx_a + 1:04x}",
+    ])
+    idles = xdumps(out, ids_a, 2)[-2:]
+    k_ldx = xdumps(out, ldx_a, 2)[-3:]
+    dx_pre = int.from_bytes(bytes(k_ldx[0]), "little", signed=True)
+    nudge_out = int.from_bytes(bytes(k_ldx[1]), "little", signed=True)
+    nudge_ret = int.from_bytes(bytes(k_ldx[2]), "little", signed=True)
+    assert idles == [[119, 0], [0, 0]], f"2-min idle threshold wrong: {idles}"
+    assert dx_pre == 0 and nudge_out == 10 and nudge_ret == 0, f"2-min nudge motion wrong: {[dx_pre, nudge_out, nudge_ret]}"
+    print(f"[sim] 4c PASS keep-awake periodic 2-min (120 s) nudge: quiet at 119 s, fires +{nudge_out} px at 120 s -> {nudge_ret} px net")
 
     # 5. wheel ------------------------------------------------------------------------
     lw = X("_g_live_wheel")

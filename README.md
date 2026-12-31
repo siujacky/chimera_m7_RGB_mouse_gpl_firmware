@@ -36,7 +36,7 @@ After flashing, the same page configures the mouse: DPI, buttons, macros, lighti
 | Button remap | 8 inputs → mouse button, key + modifiers, media key, DPI action, macro, keep-awake toggle, polling-rate cycle, lighting |
 | Lighting | 7 RGB LEDs: 10 modes (**all off** by default, DPI colour steady / breathing, spectrum, rainbow wave, custom colour steady / breathing, reactive, comet, spectrum breathing), brightness, speed, custom colour; DPI changes flash the stage colour; blanks automatically during USB suspend |
 | Macros | 8 slots × 21 steps (key / mouse button down-up, 8-bit media tap, 0–255 ms delays); play once, repeat while held, or toggle |
-| Keep-awake | after 5–3600 idle seconds, nudge the pointer 1–50 px and back (net zero); turning it on wiggles the pointer immediately as a confirmation demo; toggle on the mouse with **Forward + Back + DPI** (2 green flashes = on, 2 red = off); pauses during USB suspend |
+| Keep-awake | after 5–3600 idle seconds (**default 120 s / 2 min**), nudge the pointer 1–50 px (**default 10 px**) and back (net zero); turning it on wiggles the pointer immediately as a confirmation demo; toggle on the mouse with **Forward + Back + DPI** (2 green flashes = on, 2 red = off); pauses during USB suspend |
 | USB power & wake | LEDs turn off and sensor rests when the PC sleeps; button click or wheel scroll wakes the host (USB Remote Wakeup) |
 | Sensor access | read/write any register, burst reads for frame-capture experiments, adjustable t_SRAD |
 | Settings | applied live; `save` stores them in a wear-levelled flash journal; on-mouse button changes autosave after 3 s |
@@ -104,7 +104,7 @@ host/mouse_gpl_ctl.py macro set 0 "kd:a 20, ku:a 20"
 host/mouse_gpl_ctl.py button 3 macro:0:hold
 host/mouse_gpl_ctl.py poll 1000
 host/mouse_gpl_ctl.py debounce 2
-host/mouse_gpl_ctl.py keepawake on 240 1
+host/mouse_gpl_ctl.py keepawake on 120 10
 host/mouse_gpl_ctl.py led                          # show lighting settings
 host/mouse_gpl_ctl.py led mode all-off             # all-off (default) dpi breathe spectrum wave custom custom-breathe reactive comet spectrum-breathe
 host/mouse_gpl_ctl.py led brightness 60
