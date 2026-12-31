@@ -166,7 +166,7 @@ Inputs in order: left, right, middle, back, forward, DPI button, LED button, pro
 | 8 lighting | 0 next effect (hold: on/off), 1 on/off, 2 brightness step, 3 speed step, 4 go to effect | effect for 4 |
 
 Lighting effects: 0 DPI colour steady, 1 DPI colour breathing, 2 spectrum, 3 rainbow wave,
-4 custom steady, 5 custom breathing, 6 reactive, 7 comet, 8 spectrum breathing, 9 off.
+4 custom steady, 5 custom breathing, 6 reactive, 7 comet, 8 spectrum breathing, 9 all off (default).
 
 ## Macro slot (64 bytes, commands `07` / `08`)
 

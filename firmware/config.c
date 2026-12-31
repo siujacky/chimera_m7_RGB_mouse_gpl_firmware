@@ -94,7 +94,7 @@ static const __code uint8_t k_default_cfg[CFG_SIZE] = {
     ACT_LED,   LED_OP_MODE, 0u, /* 6 P7.6 LED mode button (factory: LED mode / hold = off) */
     ACT_LED,   LED_OP_BRIGHT, 0u,/* 7 P7.7 (factory: profile switch) */
     0u,                         /* sensor t_SRAD: default */
-    LED_MODE_WAVE, 5u,          /* LED effect, speed */
+    LED_MODE_OFF, 5u,           /* LED effect (all off by default), speed */
     0x00u, 0x80u, 0xFFu,        /* custom colour */
     0u, 0u, 0u, 0u, 0u, 0u
 };
@@ -164,7 +164,7 @@ void config_sanitize(void)
     else if (v > 50u) { g_cfg[CFGO_KA_DIST] = 50u; }
 
     if (g_cfg[CFGO_LED_MODE] >= LED_MODES) {
-        g_cfg[CFGO_LED_MODE] = LED_MODE_WAVE;
+        g_cfg[CFGO_LED_MODE] = LED_MODE_OFF;
     }
     v = g_cfg[CFGO_LED_SPEED];
     if (v < 1u || v > 10u) {

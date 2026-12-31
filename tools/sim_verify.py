@@ -218,12 +218,20 @@ def main():
         "set memory sfr 0xc0 0x3f", "set memory sfr 0xf8 0xeb", "set memory sfr 0xb0 0x8c", *T6,
         f"dump xram 0x{cfg_a + 3:04x} 0x{cfg_a + 3:04x}",
         f"dump xram 0x{cfg_a + 23:04x} 0x{cfg_a + 23:04x}",
-        # 6) Press Fwd alone without DPI -> normal mouse button 0x10 works
+        # 6) Press Fwd alone without DPI -> normal mouse button 0x10 works; LED mode defaults to 9 (all off) and LED button cycles 9 -> 0 and 8 -> 9
         "set memory sfr 0xf8 0xea", *T6, f"dump iram 0x{mb_a:02x} 0x{mb_a:02x}",
+        "set memory sfr 0xf8 0xeb", *T6,
+        f"dump xram 0x{cfg_a + 53:04x} 0x{cfg_a + 53:04x}",
+        "set memory sfr 0xf8 0xab", *T6, "set memory sfr 0xf8 0xeb", *T6,
+        f"dump xram 0x{cfg_a + 53:04x} 0x{cfg_a + 53:04x}",
+        f"set memory xram 0x{cfg_a + 53:04x} 0x08",
+        "set memory sfr 0xf8 0xab", *T6, "set memory sfr 0xf8 0xeb", *T6,
+        f"dump xram 0x{cfg_a + 53:04x} 0x{cfg_a + 53:04x}",
     ]
     out = run(simhex, chord_cmds, timeout=90)
     stages = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 3:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     flags  = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 23:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
+    lmodes = [int(x, 16) for x in re.findall(rf"0x{cfg_a + 53:04x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)][-3:]
     mbtns  = [int(x, 16) for x in re.findall(rf"0x(?:00)?{mb_a:02x}\s{{3,}}([0-9a-f]{{2}})", out, re.M | re.I)]
     ldxs   = xdumps(out, ldx_a, 2)[-2:]
     ldys   = xdumps(out, ldy_a, 2)[-2:]
@@ -234,6 +242,7 @@ def main():
     assert (flags[0] & 0x20) == 0x20 and (flags[1] & 0x20) == 0x00, f"keep-awake chord toggle wrong: {flags}"
     assert dx_mid >= 60 and dx_end == 0, f"keep-awake demo wiggle wrong: mid={dx_mid}, end={dx_end}"
     assert mbtns == [0, 0, 0, 0x10], f"side button suppression/normal press wrong: {mbtns}\n" + out[-800:]
+    assert [lmodes[0], lmodes[1], lmodes[2]] == [9, 0, 9] or lmodes == [0, 8, 9], f"LED mode cycle wrong: {lmodes}"
     print(f"[sim] 4b PASS DPI chords: solo click ignored (3), DPI+Back x2=1, DPI+Fwd=2, Fwd+Back+DPI demo dx=+{dx_mid}->0")
 
     # 5. wheel ------------------------------------------------------------------------

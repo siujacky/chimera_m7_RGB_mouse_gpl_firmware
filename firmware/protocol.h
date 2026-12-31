@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 6u
+#define FW_VER_MINOR 7u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -100,7 +100,7 @@
 #define LED_MODE_REACTIVE   6u /* custom colour on click, fades   */
 #define LED_MODE_COMET      7u /* DPI colour running around       */
 #define LED_MODE_SPEC_BR    8u /* breathing through the spectrum  */
-#define LED_MODE_OFF        9u
+#define LED_MODE_OFF        9u /* all LEDs off (default)             */
 #define LED_MODES          10u
 
 #define DPI_OP_CYCLE  0u

@@ -271,8 +271,8 @@ const CMD = { INFO: 1, GET_CFG: 2, SET_CFG: 3, SAVE: 4, DEFAULTS: 5, RELOAD: 6, 
 const O = { COUNT: 2, IDX: 3, DPI: 4, COLOR: 12, SNIPER: 20, POLL: 21, DEBOUNCE: 22, FLAGS: 23, KA_INT: 24, KA_DIST: 26, LED_BRIGHT: 27, BUTTONS: 28,
             LED_MODE: 53, LED_SPEED: 54, LED_RGB: 55 };
 const FLAG_LED_OFF = 16;
-const LED_MODES = [["DPI colour, steady", 0], ["DPI colour, breathing", 1], ["Spectrum cycle", 2], ["Rainbow wave", 3], ["Custom colour, steady", 4],
-                   ["Custom colour, breathing", 5], ["Reactive (lights on click)", 6], ["Comet", 7], ["Spectrum breathing", 8], ["Off", 9]];
+const LED_MODES = [["All off", 9], ["DPI colour, steady", 0], ["DPI colour, breathing", 1], ["Spectrum cycle", 2], ["Rainbow wave", 3],
+                   ["Custom colour, steady", 4], ["Custom colour, breathing", 5], ["Reactive (lights on click)", 6], ["Comet", 7], ["Spectrum breathing", 8]];
 const LED_OPS = [["Next effect (hold: on/off)", 0], ["Lights on/off", 1], ["Brightness step", 2], ["Speed step", 3], ["Go to effect", 4]];
 const LED_TESTS = [["Back to effect", 0], ["Red only", 1], ["Green only", 2], ["Blue only", 3], ["All white", 0x20],
                    ...[0, 1, 2, 3, 4, 5, 6].map(i => ["LED " + (i + 1), 0x10 + i])];
@@ -904,7 +904,7 @@ const flagsFromUi = () => [...document.querySelectorAll("[data-flag]")].reduce((
                          ($("ledOn").checked ? 0 : FLAG_LED_OFF);
 document.querySelectorAll("[data-flag]").forEach(cb => cb.onchange = () => setCfg(O.FLAGS, [flagsFromUi()]));
 $("ledOn").onchange = () => setCfg(O.FLAGS, [flagsFromUi()]);
-opt($("ledMode"), LED_MODES, 0);
+opt($("ledMode"), LED_MODES, 9);
 $("ledMode").onchange = e => setCfg(O.LED_MODE, [+e.target.value]);
 $("ledBright").oninput = e => $("ledBrightVal").textContent = Math.round(+e.target.value * 100 / 255) + " %";
 $("ledBright").onchange = e => setCfg(O.LED_BRIGHT, [+e.target.value]);

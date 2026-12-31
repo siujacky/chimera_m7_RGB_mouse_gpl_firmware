@@ -41,7 +41,7 @@ across five strictly non-overlapping contexts (verified statically by
 
 ---
 
-## 3. Memory Maps (v1.6 Baseline)
+## 3. Memory Maps (v1.7 Baseline)
 
 ### 3.1 32 KiB Flash Layout (512-byte erase sectors; erased state = `0x00`)
 
@@ -49,7 +49,7 @@ across five strictly non-overlapping contexts (verified statically by
 |---|---|---|
 | `0x0000..0x0065` | ~102 B | Reset (`LJMP __sdcc_gsinit_startup` relocated by ISP to `0x6FFB`) & interrupt vectors (`0x0003` Timer2, `0x003B` USB, `0x0063` PWM4). |
 | `0x0066..0x03FF` | < 1 KiB | **Page-0 recovery zone:** `isp_jump`, `clock_and_ldo_init`, `gpio_init`, `input_read_buttons_raw`, `early_boot_init`, `__sdcc_external_startup` (must stay `< 0x0400`). |
-| `0x0000..0x5FFF` | 24 KiB max | Firmware code & const tables (`v1.6` uses `12,535 B`, highest address `0x3148`, ~12 KiB free). |
+| `0x0000..0x5FFF` | 24 KiB max | Firmware code & const tables (`v1.7` uses `12,558 B`, highest address `0x315F`, ~12 KiB free). |
 | `0x6000..0x61FF` | 512 B | 8 × 64 B macro slots (`NVM_MACRO_ADDR`). |
 | `0x6200..0x65FF` | 1,024 B | Config wear-levelling journal: 2 × 512 B ping-pong sectors × 8 × 64 B slots (`NVM_CFG_A_ADDR`, `NVM_CFG_B_ADDR`). |
 | `0x6600..0x67FF` | 512 B | First-boot verified flag (`0x6600 == 0xA5` after 3 s enumerated; `0x00` on fresh flash arms 10 s auto-ISP fallback). |
@@ -186,7 +186,7 @@ To cut a new release `vX.Y`:
 3. Run `make clean && make web` and confirm every static, simulator, and headless-Chrome check
    passes.
 4. Compute `sha256sum release/mouse_gpl_isp.bin` and create `docs/releases/vX.Y.md` modeled on
-   [`docs/releases/v1.6.md`](releases/v1.6.md) (note: starting any line with `Pre-release.` tells
+   [`docs/releases/v1.7.md`](releases/v1.7.md) (note: starting any line with `Pre-release.` tells
    `release.yml` to pass `--prerelease` to `gh release create`; omit it for hardware-tested
    releases).
 5. Audit `git status` to ensure no proprietary dumps or temporary files are present, commit all

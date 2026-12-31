@@ -18,8 +18,8 @@ over hidraw. No dependencies beyond the Python standard library. Linux only.
   mouse_gpl_ctl.py macro show SLOT | macro play SLOT | macro clear SLOT
   mouse_gpl_ctl.py macro set SLOT "kd:a 20, ku:a 20, bd:left 15, bu:left 0, wait:100, media:mute"
   mouse_gpl_ctl.py led                          show LED settings
-  mouse_gpl_ctl.py led mode NAME                dpi breathe spectrum wave custom custom-breathe
-                                                reactive comet spectrum-breathe off
+  mouse_gpl_ctl.py led mode NAME                all-off (or off) dpi breathe spectrum wave custom
+                                                custom-breathe reactive comet spectrum-breathe
   mouse_gpl_ctl.py led brightness 0..100 | led speed 1..10 | led color RRGGBB
   mouse_gpl_ctl.py led test rows|red|green|blue|N|all|off   (hardware check patterns, N = 1..7)
   mouse_gpl_ctl.py led set LEDS RRGGBB [steady|blink|breathe]   notification light on single LEDs
@@ -57,7 +57,15 @@ MEDIA = {"volup": 0xE9, "voldown": 0xEA, "mute": 0xE2, "play": 0xCD, "next": 0xB
 ACT = dict(none=0, mouse=1, key=2, media=3, dpi=4, macro=5, keepawake=6, poll=7, led=8)
 LED_OPS = ["mode", "toggle", "brightness", "speed", "set"]
 LED_MODES = ["dpi", "breathe", "spectrum", "wave", "custom", "custom-breathe", "reactive",
-             "comet", "spectrum-breathe", "off"]
+             "comet", "spectrum-breathe", "all-off"]
+
+
+def parse_led_mode(name):
+    if name == "off":
+        return 9
+    if name not in LED_MODES:
+        raise SystemExit(f"unknown LED mode '{name}' ({', '.join(LED_MODES)}, off)")
+    return LED_MODES.index(name)
 DPI_OPS = ["cycle", "up", "down", "sniper", "set", "shift"]
 MACRO_MODES = ["once", "hold", "toggle"]
 MSTEP = {"kd": 1, "ku": 2, "bd": 3, "bu": 4, "wait": 5, "media": 6}
@@ -285,9 +293,11 @@ def parse_action(spec):
         if len(parts) > 1 and parts[1] not in LED_OPS:
             raise SystemExit(f"unknown led op '{parts[1]}' ({', '.join(LED_OPS)})")
         op = LED_OPS.index(parts[1]) if len(parts) > 1 else 0
-        if op == 4 and (len(parts) < 3 or parts[2] not in LED_MODES):
-            raise SystemExit(f"led:set:<mode> needs one of {', '.join(LED_MODES)}")
-        return [8, op, LED_MODES.index(parts[2]) if op == 4 else 0]
+        if op == 4:
+            if len(parts) < 3:
+                raise SystemExit(f"led:set:<mode> needs one of {', '.join(LED_MODES)}")
+            return [8, op, parse_led_mode(parts[2])]
+        return [8, op, 0]
     if kind in ("keepawake", "poll"):
         return [ACT[kind], 0, 0]
     raise SystemExit(f"unknown action '{spec}'")
@@ -477,9 +487,7 @@ def main(argv):
                 print(f"  speed      : {cfg[CFGO['LED_SPEED']]}")
                 print(f"  color      : {rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}")
             elif argv[1] == "mode":
-                if argv[2] not in LED_MODES:
-                    raise SystemExit(f"unknown LED mode '{argv[2]}' ({', '.join(LED_MODES)})")
-                m.set_cfg(CFGO["LED_MODE"], [LED_MODES.index(argv[2])])
+                m.set_cfg(CFGO["LED_MODE"], [parse_led_mode(argv[2])])
             elif argv[1] == "brightness":
                 pct = check_range(argv[2], 0, 100, "brightness %")
                 m.set_cfg(CFGO["LED_BRIGHT"], [round(pct * 255 / 100)])

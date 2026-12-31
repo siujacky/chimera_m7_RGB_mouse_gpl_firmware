@@ -355,6 +355,16 @@ static void set_cfg_by_button(uint8_t off, uint8_t v)
     g_led_btn_changed = 1u;
 }
 
+static void toggle_led_power(void)
+{
+    if (g_cfg[CFGO_LED_MODE] == LED_MODE_OFF) {
+        set_cfg_by_button(CFGO_LED_MODE, LED_MODE_WAVE);
+        set_cfg_by_button(CFGO_FLAGS, (uint8_t)(g_cfg[CFGO_FLAGS] & (uint8_t)~CFG_LED_OFF));
+    } else {
+        set_cfg_by_button(CFGO_FLAGS, (uint8_t)(g_cfg[CFGO_FLAGS] ^ CFG_LED_OFF));
+    }
+}
+
 void led_button(uint8_t op, uint8_t arg, uint8_t down)
 {
     uint8_t v;
@@ -363,9 +373,9 @@ void led_button(uint8_t op, uint8_t arg, uint8_t down)
             s_hold = 1u;
             s_hold_ticks = 0u;
         } else {
-            if (s_hold == 1u) {                /* short press: next effect (skipping "off") */
+            if (s_hold == 1u) {                /* short press: next effect (including "all off") */
                 v = (uint8_t)(g_cfg[CFGO_LED_MODE] + 1u);
-                if (v >= LED_MODE_OFF) { v = 0u; }
+                if (v >= LED_MODES) { v = 0u; }
                 set_cfg_by_button(CFGO_LED_MODE, v);
                 set_cfg_by_button(CFGO_FLAGS, (uint8_t)(g_cfg[CFGO_FLAGS] & (uint8_t)~CFG_LED_OFF));
             }
@@ -375,7 +385,7 @@ void led_button(uint8_t op, uint8_t arg, uint8_t down)
     }
     if (!down) { return; }
     if (op == LED_OP_TOGGLE) {
-        set_cfg_by_button(CFGO_FLAGS, (uint8_t)(g_cfg[CFGO_FLAGS] ^ CFG_LED_OFF));
+        toggle_led_power();
     } else if (op == LED_OP_BRIGHT) {
         v = g_cfg[CFGO_LED_BRIGHT];
         v = (v < 64u) ? 64u : (v < 128u) ? 128u : (v < 192u) ? 192u : (v < 255u) ? 255u : 64u;
@@ -399,7 +409,7 @@ void led_tick_1ms(void)
 
     if (s_hold == 1u && ++s_hold_ticks >= 100u) { /* LED mode button held 1 s: on/off */
         s_hold = 2u;
-        set_cfg_by_button(CFGO_FLAGS, (uint8_t)(g_cfg[CFGO_FLAGS] ^ CFG_LED_OFF));
+        toggle_led_power();
     }
     if (s_flash_count && ++s_flash_ticks >= 12u) {
         s_flash_ticks = 0u;
