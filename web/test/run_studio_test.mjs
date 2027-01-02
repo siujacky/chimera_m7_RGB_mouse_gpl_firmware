@@ -90,7 +90,7 @@ check(JSON.stringify(await ev(`__mock.vec`)) === JSON.stringify([image[1], image
 check((await ev(`__mock.errors`)).length === 0, "bootloader never written, protocol errors: none");
 await waitFor(`!flashing`);
 await click("#btnConnect");
-check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.8")`), "reconnect shows Mouse GPL v1.8: " + await ev(`document.getElementById("statusText").textContent`));
+check(await waitFor(`document.getElementById("statusText").textContent.startsWith("Mouse GPL v1.9")`), "reconnect shows Mouse GPL v1.9: " + await ev(`document.getElementById("statusText").textContent`));
 check(!(await ev(`document.querySelector('[data-tab=dpi]').disabled`)), "config tabs enabled");
 
 // ---------- B: GPL mouse, change settings, test defaults/live view, reflash keeping settings ----------

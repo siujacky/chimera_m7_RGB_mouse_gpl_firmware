@@ -323,6 +323,27 @@ uint8_t led_override(uint8_t mask, uint8_t r, uint8_t g, uint8_t b, uint8_t styl
     return active;
 }
 
+uint8_t led_direct(uint8_t mask)
+{
+    uint8_t i, m = 1u, active = 0u;
+    const __xdata uint8_t *rgb = &g_vreq[3];
+    mask &= 0x7Fu;
+    if (mask == 0u) {
+        for (i = 0u; i < NUM_LEDS; i++) { s_ov_style[i] = 0u; }
+        return 0u;
+    }
+    for (i = 0u; i < NUM_LEDS; i++, m = (uint8_t)(m << 1), rgb += 3u) {
+        if (mask & m) {
+            s_ov_style[i]  = LED_OV_STEADY;
+            s_ov_rgb[i][0] = rgb[0];
+            s_ov_rgb[i][1] = rgb[1];
+            s_ov_rgb[i][2] = rgb[2];
+        }
+        if (s_ov_style[i]) { active |= m; }
+    }
+    return active;
+}
+
 /* Overridden LEDs ignore the effect, "lights off" and the global brightness: the host picks
  * the colour, and a notification must stay visible (except during USB bus suspend). */
 static void render(void)

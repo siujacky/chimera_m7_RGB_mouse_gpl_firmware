@@ -127,6 +127,7 @@ Arguments start at byte 2 of the request, results at byte 3 of the answer.
 | `0E` | sensor timing | set, t_SRAD | t_SRAD |
 | `0F` | LED test | pattern: 0 = off, 1–3 = one colour row, `10`+n = LED n+1 white, `20` = all white | pattern |
 | `10` | LED override | mask, r, g, b, style | active mask |
+| `11` | LED direct frame | mask (`7F` = all 7, `00` = clear all), `R0, G0, B0 … R6, G6, B6` (21 B) | active mask (v1.9+, atomic 1-packet frame for OpenRGB `Direct` streaming; RAM only) |
 
 ## Settings block (64 bytes, commands `02` / `03`)
 

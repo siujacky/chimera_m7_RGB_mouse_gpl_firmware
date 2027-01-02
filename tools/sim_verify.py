@@ -357,6 +357,8 @@ def main():
         [0x08, 0x05, 0x00, 0x01],                       # DEFAULTS with clear_macros=1
         [0x08, 0x07, 0x00, 0x00],                       # MACRO_READ slot 0 -> cleared (0 steps)
         [0x08, 0x0C],                                   # VCMD_LIVE
+        [0x08, 0x11, 0x7F, 255,0,0, 0,255,0, 0,0,255, 255,255,0, 255,0,255, 0,255,255, 255,255,255], # VCMD_LED_DIRECT 7 LEDs
+        [0x08, 0x11, 0x00],                             # VCMD_LED_DIRECT clear all
     ]
     out = run(simhex, pre + vend(reqs_def))
     dd = xdumps(out, rs, 33)
@@ -369,7 +371,9 @@ def main():
     # ucsim models a 12T 8052 (~6x slower per Timer2 tick than the 1T SH68F90x); our un-wrapped
     # app_timestamp() delta accurately measures multi-ms 12T ticks without wrapping mod 2001
     assert 0 < live_load < 12000 and live_ms > 0, f"bad VCMD_LIVE timing: load={live_load} ms={live_ms}"
-    print(f"[sim] 6c PASS VCMD_DEFAULTS keeps/clears macros; VCMD_LIVE 12T load={live_load} (~{live_load / 12:.0f} us on 1T), ms={live_ms}")
+    assert dd[8][2] == 0 and dd[8][3] == 0x7F, f"VCMD_LED_DIRECT set failed: {dd[8][:6]}"
+    assert dd[9][2] == 0 and dd[9][3] == 0x00, f"VCMD_LED_DIRECT clear failed: {dd[9][:6]}"
+    print(f"[sim] 6c PASS VCMD_DEFAULTS, VCMD_LED_DIRECT (0x7F->0x00), VCMD_LIVE 12T load={live_load} (~{live_load / 12:.0f} us on 1T)")
 
     # 6d. macro media tap with delay=0 survives macro end and separates consecutive taps
     cr = X("_g_cons_rep")

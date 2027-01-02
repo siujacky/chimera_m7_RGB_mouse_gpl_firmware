@@ -38,7 +38,7 @@
     const r = new Uint8Array(32); r[0] = b[0]; const d = r.subarray(2);
     const [cmd, a1, a2, a3] = b;
     switch (cmd) {
-      case 1: d.set([0x4D, 0x47, 1, 8, 0x30, 1, 0, live.cfg[3], live.cfg[4 + live.cfg[3]], live.cfg[21], 0]); break;
+      case 1: d.set([0x4D, 0x47, 1, 9, 0x30, 1, 0, live.cfg[3], live.cfg[4 + live.cfg[3]], live.cfg[21], 0]); break;
       case 2: { const n = Math.min(24, 64 - a1); d[0] = a1; d[1] = n; d.set(live.cfg.subarray(a1, a1 + n), 2); break; }
       case 3:
         if (a1 + a2 > 64 || a2 > 24) { r[1] = 2; break; }
@@ -69,6 +69,11 @@
       case 15: state.log.push("ledtest " + a1); d[0] = a1; break;
       case 16:
         for (let i = 0; i < 7; i++) if ((a1 >> i) & 1) state.ov[i] = b[5] ? [b[5], a2, a3, b[4]] : null;
+        d[0] = state.ov.reduce((m, o, i) => m | (o ? 1 << i : 0), 0);
+        break;
+      case 17:
+        if (!(a1 & 0x7F)) { for (let i = 0; i < 7; i++) state.ov[i] = null; }
+        else { for (let i = 0; i < 7; i++) if ((a1 >> i) & 1) state.ov[i] = [1, b[2 + 3 * i], b[3 + 3 * i], b[4 + 3 * i]]; }
         d[0] = state.ov.reduce((m, o, i) => m | (o ? 1 << i : 0), 0);
         break;
       default: r[1] = 2;

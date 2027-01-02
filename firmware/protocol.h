@@ -12,7 +12,7 @@
 #define MOUSE_PID 0x0200u
 
 #define FW_VER_MAJOR 1u
-#define FW_VER_MINOR 8u
+#define FW_VER_MINOR 9u
 
 /* Interface 1 report IDs */
 #define REPORT_ID_KEYBOARD 0x01u /* in:  mods, reserved, 6 keys        (9 B incl. ID) */
@@ -51,6 +51,8 @@
                                    .. bit 6 = LED 7) their own colour on top of the running effect, e.g. as
                                    notification lights. style: LED_OV_*. mask 0 only reads the active mask.
                                    Not saved: overrides are gone after unplugging. */
+#define VCMD_LED_DIRECT   0x11u /* [mask, R0,G0,B0 .. R6,G6,B6] -> active mask. Atomic 1-packet 7-LED RGB frame
+                                   for OpenRGB Direct streaming (RAM only). mask=0 clears all 7 overrides. */
 #define LED_OV_CLEAR   0u /* back to the effect */
 #define LED_OV_STEADY  1u
 #define LED_OV_BLINK   2u

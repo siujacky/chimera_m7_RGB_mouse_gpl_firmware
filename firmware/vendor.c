@@ -228,6 +228,10 @@ void vendor_process(void)
         r[0] = led_override(a1, a2, a3, a4, a5);
         break;
 
+    case VCMD_LED_DIRECT:
+        r[0] = led_direct(a1);
+        break;
+
     case VCMD_LED_TEST:
         g_led_test = a1;
         r[0] = a1;

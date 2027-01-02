@@ -152,6 +152,7 @@ tables and examples are in [docs/HID_PROTOCOL.md](docs/HID_PROTOCOL.md), and
 | `firmware/vendor.c` | vendor feature-report protocol (runs in the main loop, never in an interrupt) |
 | `firmware/protocol.h` | protocol and config layout shared with the host tool |
 | `docs/HID_PROTOCOL.md` | the HID protocol for your own programs: commands, settings layout, single-LED control |
+| `docs/openrgb_mouse.md` | native OpenRGB USB HID specification and drop-in C++ `Controllers/MouseGPLController/` driver |
 | `docs/HARDWARE.md` | pin map, LED matrix, PWM, bootloader ISP internals and USB SIE notes |
 | `docs/LESSONS_LEARNED.md` | post-mortem of 8051/SDCC, Sino Wealth SIE/bootloader and WebHID traps & optimizations |
 | `docs/AI_HANDOVER.md` | architecture, memory map, hard safety invariants and release runbook for maintainers & AI agents |

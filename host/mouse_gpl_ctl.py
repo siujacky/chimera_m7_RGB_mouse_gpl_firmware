@@ -25,6 +25,7 @@ over hidraw. No dependencies beyond the Python standard library. Linux only.
   mouse_gpl_ctl.py led set LEDS RRGGBB [steady|blink|breathe]   notification light on single LEDs
                                                 LEDS = 1..7, a list like 1,3 or "all"; stays on top
                                                 of the effect until cleared or unplugged
+  mouse_gpl_ctl.py led frame RRGGBB [x7]|off    set all 7 LEDs in one 0x11 Direct HID packet
   mouse_gpl_ctl.py led clear [LEDS]             back to the effect (default: all)
   mouse_gpl_ctl.py led status                   which LEDs are overridden
   mouse_gpl_ctl.py save | defaults [--save] [--macros] | reload | isp
@@ -524,6 +525,20 @@ def main(argv):
                     raise SystemExit(f"unknown style '{argv[4]}' (steady, blink, breathe)")
                 style = styles.index(argv[4]) if len(argv) > 4 else 1
                 m.request(0x10, [led_mask(argv[2]), (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF, style])
+            elif argv[1] == "frame":
+                cols = argv[2:]
+                if len(cols) == 1 and cols[0].lower() in ("off", "clear"):
+                    m.request(0x11, [0])
+                else:
+                    if len(cols) == 1:
+                        cols = cols * 7
+                    if len(cols) != 7:
+                        raise SystemExit("led frame needs 1 or 7 RRGGBB hex colours (or 'off')")
+                    payload = [0x7F]
+                    for hx in cols:
+                        v = int(hx.lstrip("#"), 16)
+                        payload.extend([(v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF])
+                    m.request(0x11, payload)
             elif argv[1] == "clear":
                 m.request(0x10, [led_mask(argv[2] if len(argv) > 2 else "all"), 0, 0, 0, 0])
             elif argv[1] == "status":
